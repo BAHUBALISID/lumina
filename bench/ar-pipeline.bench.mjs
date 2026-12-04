@@ -114,5 +114,19 @@ if (avgMs >= 1.0) {
 }
 if (bytesPerFrame > 0.5) {
   console.error(`FAIL: full AR CPU loop allocated ${bytesPerFrame.toFixed(4)} B/frame`);
+  const diag = (name, fn) => {
+    for (let i = 0; i < 10000; i++) { clockMs += 17; fn(i, clockMs); }
+    const b0 = measureBatch(0);
+    if (typeof globalThis.gc === 'function') globalThis.gc();
+    const s0 = getNewSpaceUsed();
+    for (let i = 0; i < 2000; i++) { clockMs += 17; fn(i, clockMs); }
+    const s1 = getNewSpaceUsed();
+    console.error(`  [diag] ${name}: net=${Math.max(0, (s1 - s0) - b0.deltaBytes)} B / 2000 calls`);
+  };
+  diag('sh', (i, t) => sh.update(rgba32, t, 1 / 60));
+  diag('pnp', () => pnp.solve(pts3D, pts2D, intrinsics, 12, gtR, gtT));
+  const pr = pnp.solve(pts3D, pts2D, intrinsics, 12, gtR, gtT);
+  diag('ekf', () => ekf.step(pr.translation, pr.quaternion, 1 / 60, imu));
+  diag('plane', () => planeDetector.detect(planeCloud, 256, expectedUp));
   process.exit(1);
 }
