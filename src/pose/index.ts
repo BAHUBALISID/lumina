@@ -115,7 +115,7 @@ function predictImpl(s: PoseCtx, imu?: ImuFrame): void {
   const Ppp = m[0], Ppv = m[1], Pvv = m[2], Pth = m[3];
 
   if (imu?.gyro) {
-    Vec3.scale(v3[2], imu.gyro, dt);
+    for (let k = 0; k < 3; k++) v3[2][k] = imu.gyro[k] * dt;
     Quat.normalize(s.q, Quat.mul(s.q, s.q, Quat.exp(q4[0], v3[2])));
     Mat3.expSO3(m[10], Vec3.negate(v3[0], v3[2]));
     Mat3.mulTransposeRight(Pth, Mat3.mul(m[8], m[10], Pth), m[10]);
@@ -124,13 +124,12 @@ function predictImpl(s: PoseCtx, imu?: ImuFrame): void {
 
   const hasAcc = imu?.accel !== undefined;
   const gamma = Math.exp((hasAcc ? -0.25 : -1) * c[5] * dt);
-  Vec3.addScaled(s.p, s.p, s.v, dt);
-  Vec3.scale(s.v, s.v, gamma);
+  for (let k = 0; k < 3; k++) { s.p[k] += s.v[k] * dt; s.v[k] *= gamma; }
   if (hasAcc) {
     if (imu!.accelIsBodyFrame !== false) Quat.rotateVec3(v3[0], s.q, imu!.accel!);
     else Vec3.copy(v3[0], imu!.accel!);
-    Vec3.addScaled(s.p, s.p, v3[0], 0.5 * dt * dt);
-    Vec3.addScaled(s.v, s.v, v3[0], dt);
+    const dtH = 0.5 * dt * dt;
+    for (let k = 0; k < 3; k++) { s.p[k] += v3[0][k] * dtH; s.v[k] += v3[0][k] * dt; }
   }
 
   const dt2 = dt * dt, g2 = gamma * gamma;
@@ -153,7 +152,8 @@ function updateImpl(s: PoseCtx, zPos: Vec3, zQuat: Quat): void {
   const rPos = c[8], rRot = c[9];
   const Ppp = m[0], Ppv = m[1], Pvv = m[2], Pth = m[3];
 
-  if (c[7] === 0 || Vec3.distanceSq(s.p, zPos) > c[6]) {
+  const dx = s.p[0] - zPos[0], dy = s.p[1] - zPos[1], dz = s.p[2] - zPos[2];
+  if (c[7] === 0 || dx * dx + dy * dy + dz * dz > c[6]) {
     Vec3.copy(s.p, zPos); Vec3.zero(s.v); Quat.normalize(s.q, zQuat);
     addDiag(Mat3.zero(Ppp), rPos);
     Mat3.zero(Ppv);

@@ -58,10 +58,10 @@ function measureBatch(count) {
   return { elapsedMs, deltaBytes: after - before, checksum };
 }
 
-// 1. Warm JIT across all optimization tiers (outer calls + OSR)
+// 1. Warm JIT across all optimization tiers (outer calls + full-length OSR)
 for (let w = 0; w < 500; w++) runBatch(200);
-measureBatch(100_000);
-measureBatch(100_000);
+measureBatch(200_000);
+measureBatch(200_000);
 
 // 2. Measure 0-iteration baseline vs 200,000-iteration hot loop
 const base = measureBatch(0);

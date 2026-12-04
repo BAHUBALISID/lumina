@@ -2,6 +2,9 @@ import { Quat } from './quat.js';
 import { Vec3 } from './vec3.js';
 
 const Q_TMP = new Float32Array(4);
+const M3_X = new Float32Array(3);
+const M3_Y = new Float32Array(3);
+const M3_Z = new Float32Array(3);
 
 /**
  * Column-major 3x3 matrix stored as a `Float32Array(9)`.
@@ -338,35 +341,15 @@ export const Mat3 = {
 
   /** Re-orthonormalize columns via modified Gram-Schmidt preserving right-handed det = +1. */
   orthonormalize(out: Mat3, a: Mat3): Mat3 {
-    let x0 = a[0], x1 = a[1], x2 = a[2];
-    const xNorm = Math.sqrt(x0 * x0 + x1 * x1 + x2 * x2);
-    if (xNorm <= 1e-12) return Mat3.identity(out);
-    const invX = 1 / xNorm;
-    x0 *= invX;
-    x1 *= invX;
-    x2 *= invX;
-
-    let y0 = a[3], y1 = a[4], y2 = a[5];
-    const xy = x0 * y0 + x1 * y1 + x2 * y2;
-    y0 -= xy * x0;
-    y1 -= xy * x1;
-    y2 -= xy * x2;
-    const yNorm = Math.sqrt(y0 * y0 + y1 * y1 + y2 * y2);
-    if (yNorm <= 1e-12) return Mat3.identity(out);
-    const invY = 1 / yNorm;
-    y0 *= invY;
-    y1 *= invY;
-    y2 *= invY;
-
-    // z = x cross y guarantees exact right-handed orthogonality
-    const z0 = x1 * y2 - x2 * y1;
-    const z1 = x2 * y0 - x0 * y2;
-    const z2 = x0 * y1 - x1 * y0;
-
-    out[0] = x0; out[1] = x1; out[2] = x2;
-    out[3] = y0; out[4] = y1; out[5] = y2;
-    out[6] = z0; out[7] = z1; out[8] = z2;
-    return out;
+    Vec3.set(M3_X, a[0], a[1], a[2]);
+    if (Vec3.lengthSq(M3_X) <= 1e-24) return Mat3.identity(out);
+    Vec3.normalize(M3_X, M3_X);
+    Vec3.set(M3_Y, a[3], a[4], a[5]);
+    Vec3.addScaled(M3_Y, M3_Y, M3_X, -Vec3.dot(M3_X, M3_Y));
+    if (Vec3.lengthSq(M3_Y) <= 1e-24) return Mat3.identity(out);
+    Vec3.normalize(M3_Y, M3_Y);
+    Vec3.cross(M3_Z, M3_X, M3_Y);
+    return Mat3.set(out, M3_X[0], M3_X[1], M3_X[2], M3_Y[0], M3_Y[1], M3_Y[2], M3_Z[0], M3_Z[1], M3_Z[2]);
   },
 } as const;
 

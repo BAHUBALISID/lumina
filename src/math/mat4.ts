@@ -130,11 +130,9 @@ export const Mat4 = {
       for (let r = 0; r < 4; r++) {
         if (r === i) continue;
         const f = M4_A[i * 4 + r];
-        if (f !== 0) {
-          for (let c = 0; c < 16; c += 4) {
-            M4_A[c + r] -= f * M4_A[c + i];
-            M4_B[c + r] -= f * M4_B[c + i];
-          }
+        for (let c = 0; c < 16; c += 4) {
+          M4_A[c + r] -= f * M4_A[c + i];
+          M4_B[c + r] -= f * M4_B[c + i];
         }
       }
     }

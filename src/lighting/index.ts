@@ -148,7 +148,7 @@ function buildLut(lut: Float32Array, w: number, h: number, proj: SHProjection, f
 }
 
 function extractSH(lut: Float32Array, tgt: Float32Array, rgba: Uint8ClampedArray | Uint8Array, px: number): void {
-  for (let i = 0; i < 27; i++) tgt[i] = 0;
+  tgt.fill(0);
   for (let p = 0; p < px; p++) {
     const p4 = p << 2, r = SRGB_LUT[rgba[p4]], g = SRGB_LUT[rgba[p4 + 1]], b = SRGB_LUT[rgba[p4 + 2]], base = p * 9;
     for (let k = 0; k < 9; k++) {
@@ -164,7 +164,7 @@ function smoothSH(
   const tau = g[1], dt = g[4], alpha = g[3] === 0 || tau <= 1e-4 ? 1 : 1 - Math.exp((dt > 0 ? -dt : 0) / tau);
   g[3] = 1;
   for (let i = 0; i < 27; i++) c[i] += alpha * (tgt[i] - c[i]);
-  amb[0] = Math.max(0, c[0] * K0); amb[1] = Math.max(0, c[1] * K0); amb[2] = Math.max(0, c[2] * K0);
+  for (let ch = 0; ch < 3; ch++) amb[ch] = Math.max(0, c[ch] * K0);
 
   const lx = lum(c, 9), ly = lum(c, 3), lz = lum(c, 6);
   const lenSq = lx * lx + ly * ly + lz * lz;

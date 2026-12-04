@@ -141,10 +141,10 @@ function solvePnP(
   Mat3.zero(cov);
   for (let i = 0; i < n; i++) {
     const o3 = i * 3;
-    Vec3.set(omg, p3[o3] - c0x, p3[o3 + 1] - c0y, p3[o3 + 2] - c0z);
+    omg[0] = p3[o3] - c0x; omg[1] = p3[o3 + 1] - c0y; omg[2] = p3[o3 + 2] - c0z;
     Mat3.addOuterProduct(cov, omg, omg);
   }
-  Mat3.scale(cov, cov, invN);
+  for (let i = 0; i < 9; i++) cov[i] *= invN;
 
   Jacobi3x3.solve(s.j3, cov);
   const l0 = s.j3.eigenvalues[0], l2 = s.j3.eigenvalues[2], minL = Math.max(l0, 1) * 1e-4;
@@ -177,8 +177,8 @@ function solvePnP(
     f[O_CAM + 10] = Math.sqrt(l0 > 1e-6 ? l0 : 1);
     hasCand = tryPlanar(s, p3, n);
   } else {
-    zeroRange(f, O_G, O_G + 144);
-    zeroRange(f, O_RX, O_RX + 24);
+    f.fill(0, O_G, O_G + 144);
+    f.fill(0, O_RX, O_RX + 24);
     f[O_W] = 1;
     for (let i = 0; i < n; i++) {
       const ao = O_AL + (i << 2), no = s.nxy + (i << 1);
@@ -205,7 +205,7 @@ function solvePnP(
   for (; iters < maxIter; iters++) {
     let ok = false, done = false;
     for (let tTry = 0; tTry < 4; tTry++) {
-      for (let i = 0; i < 36; i++) f[O_A6 + i] = f[O_JTJ + i];
+      f.copyWithin(O_A6, O_JTJ, O_JTJ + 36);
       for (let i = 0; i < 6; i++) {
         const d = O_A6 + i * 7;
         f[d] += lam * (f[d] > 1e-6 ? f[d] : 1) + 1e-8;
@@ -282,7 +282,7 @@ function pickBest(s: PnPCtx, R: Mat3, T: Vec3, p3: Float32Array, p2: Float32Arra
 
 function solveMinEig(f: Float64Array, dim: number, sweeps: number): number {
   symSq(f, O_G, dim);
-  zeroRange(f, O_V, O_V + dim * dim);
+  f.fill(0, O_V, O_V + dim * dim);
   for (let i = 0; i < dim; i++) f[O_V + i * dim + i] = 1;
   for (let sw = 0; sw < sweeps; sw++) {
     let maxOff = 0;
@@ -322,8 +322,8 @@ function tryPlanar(s: PnPCtx, pw: Float32Array, n: number): boolean {
   const f = s.f, ev = s.j3.eigenvectors, scale = f[O_CAM + 10], invS = 1 / scale;
   const c0x = f[O_CAM + 7], c0y = f[O_CAM + 8], c0z = f[O_CAM + 9];
   const B = s.m[0], candR = s.m[1], candT = s.v[0], cw = s.v[2], tmp = s.v[3];
-  zeroRange(f, O_G, O_G + 81);
-  zeroRange(f, O_RX, O_RX + 24);
+  f.fill(0, O_G, O_G + 81);
+  f.fill(0, O_RX, O_RX + 24);
   f[O_W] = 1;
   for (let i = 0; i < n; i++) {
     const o3 = i * 3, no = s.nxy + (i << 1);
@@ -391,7 +391,7 @@ function hornAlign(s: PnPCtx, pw: Float32Array, n: number, qOut: Quat): boolean 
 
 function evalCost(s: PnPCtx, R: Mat3, t: Vec3, p3: Float32Array, p2: Float32Array, n: number, mode: 0 | 1 | 2): boolean {
   const f = s.f, fx = f[O_CAM], fy = f[O_CAM + 1], cx = f[O_CAM + 2], cy = f[O_CAM + 3], delta = f[O_CAM + 4];
-  if (mode === 2) { zeroRange(f, O_JTJ, O_JTJ + 36); zeroRange(f, O_JTE, O_JTE + 6); }
+  if (mode === 2) { f.fill(0, O_JTJ, O_JTJ + 36); f.fill(0, O_JTE, O_JTE + 6); }
   const r00 = R[0], r10 = R[1], r20 = R[2], r01 = R[3], r11 = R[4], r21 = R[5], r02 = R[6], r12 = R[7], r22 = R[8];
   const tx = t[0], ty = t[1], tz = t[2];
   let total = 0;
@@ -426,10 +426,6 @@ function addGram(f: Float64Array, g: number, rx: number, ry: number, dim: number
     const a0 = f[rx + a] * w, a1 = f[ry + a] * w, ao = g + a * dim;
     for (let b = a; b < dim; b++) f[ao + b] += a0 * f[rx + b] + a1 * f[ry + b];
   }
-}
-
-function zeroRange(f: Float64Array, start: number, end: number): void {
-  for (let i = start; i < end; i++) f[i] = 0;
 }
 
 function symSq(f: Float64Array, off: number, dim: number): void {

@@ -18,7 +18,7 @@ export const OCCLUSION_VERTEX_GLSL =
 /** Separable 1D Joint Bilateral Depth Refiner fragment shader in GLSL ES 3.00. */
 export const JOINT_BILATERAL_PASS_GLSL =
   '#version 300 es\nprecision highp float;in vec2 vUv;uniform sampler2D uDepthTex,uColorTex;uniform vec2 uTexelStep;uniform int uRadius,uPackedUint16;uniform float uInvTwoSigmaS2,uInvTwoSigmaC2,uRawToMeters;out vec4 fragColor;' +
-  'float readD(vec2 u){vec4 d=texture(uDepthTex,clamp(u,0.,1.));return uPackedUint16!=0?(d.r*255.+d.a*65280.)*uRawToMeters:d.r*uRawToMeters;}' +
+  'float readD(vec2 u){vec4 d=texture(uDepthTex,clamp(u,0.,1.));return (uPackedUint16!=0?d.r*255.+d.a*65280.:d.r)*uRawToMeters;}' +
   'void main(){vec3 c0=texture(uColorTex,vUv).rgb;float d0=readD(vUv),ws=0.,ds=0.;for(int i=-12;i<=12;i++){if(abs(i)>uRadius)continue;vec2 u=vUv+float(i)*uTexelStep;float d=readD(u);if(d<=0.)continue;vec3 dc=texture(uColorTex,u).rgb-c0;float w=exp(-float(i*i)*uInvTwoSigmaS2-dot(dc,dc)*uInvTwoSigmaC2);ds+=d*w;ws+=w;}float o=ws>1e-6?ds/ws:d0;fragColor=vec4(o,o,o,1.);}';
 
 /** Anti-aliased occlusion alpha mask fragment shader in GLSL ES 3.00. */
@@ -163,9 +163,9 @@ function runBilateral1D(
       let dSum = 0;
 
       for (let k = -r; k <= r; k++) {
-        const sIdx = horizontal
-          ? row + (x + k < 0 ? 0 : x + k >= w ? w - 1 : x + k)
-          : (y + k < 0 ? 0 : y + k >= h ? h - 1 : y + k) * w + x;
+        const lim = (horizontal ? w : h) - 1, c = (horizontal ? x : y) + k;
+        const cl = c < 0 ? 0 : c > lim ? lim : c;
+        const sIdx = horizontal ? row + cl : cl * w + x;
         const d = src[sIdx];
         if (d <= 0) continue;
         const s3 = sIdx * 3;

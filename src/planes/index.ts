@@ -106,7 +106,7 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
 
     Vec3.readAt(p0, pts, i0); Vec3.readAt(p1, pts, i1); Vec3.readAt(p2, pts, i2);
     Vec3.cross(nTmp, Vec3.sub(e1, p1, p0), Vec3.sub(e2, p2, p0));
-    const nSq = Vec3.lengthSq(nTmp);
+    const nSq = nTmp[0] * nTmp[0] + nTmp[1] * nTmp[1] + nTmp[2] * nTmp[2];
     if (nSq <= 1e-12) continue;
 
     const inv = 1 / Math.sqrt(nSq);
@@ -147,19 +147,19 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
   Mat3.zero(x.cov);
   for (let i = 0; i < nIn; i++) {
     const o = inliers[i] * 3;
-    Vec3.set(p0, pts[o] - cx, pts[o + 1] - cy, pts[o + 2] - cz);
+    p0[0] = pts[o] - cx; p0[1] = pts[o + 1] - cy; p0[2] = pts[o + 2] - cz;
     Mat3.addOuterProduct(x.cov, p0, p0);
   }
-  Mat3.scale(x.cov, x.cov, invN);
+  for (let k = 0; k < 9; k++) x.cov[k] *= invN;
   Jacobi3x3.solve(x.j, x.cov);
   Jacobi3x3.extractEigenvector(res.tangentU, x.j, 0);
   Jacobi3x3.extractEigenvector(res.tangentV, x.j, 1);
   Jacobi3x3.extractEigenvector(res.normal, x.j, 2);
 
-  if (expectedNormal && Vec3.dot(res.normal, expectedNormal) < 0) {
+  if (expectedNormal && dot3(res.normal, expectedNormal) < 0) {
     Vec3.negate(res.normal, res.normal); Vec3.negate(res.tangentV, res.tangentV);
   }
-  res.offset = -Vec3.dot(res.normal, res.centroid);
+  res.offset = -dot3(res.normal, res.centroid);
   res.inlierCount = nIn;
 
   const proj = x.proj;
@@ -188,6 +188,10 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
   }
   res.found = hullCount >= 3;
   return res;
+}
+
+function dot3(a: Vec3, b: Vec3): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
 function shellsortUV(idx: Int32Array, proj: Float32Array, n: number): void {
