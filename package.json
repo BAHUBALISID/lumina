@@ -1,0 +1,77 @@
+{
+  "name": "lumina",
+  "version": "0.1.0",
+  "description": "Ultra-lightweight, zero-dependency, zero-allocation TypeScript WebAR / WebXR / Three.js math, lighting, pose, plane, PnP, and depth occlusion engine (<1ms frame budget).",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./math": {
+      "types": "./dist/math/index.d.ts",
+      "import": "./dist/math/index.js",
+      "require": "./dist/math/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "bench": "npm run build && node --expose-gc bench/math.bench.mjs",
+    "size": "npm run build && node scripts/check-size.mjs"
+  },
+  "keywords": [
+    "webar",
+    "webxr",
+    "threejs",
+    "computer-vision",
+    "spherical-harmonics",
+    "kalman-filter",
+    "ekf",
+    "ransac",
+    "pnp",
+    "epnp",
+    "bilateral-filter",
+    "zero-allocation",
+    "math"
+  ],
+  "author": "BAHUBALISID",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BAHUBALISID/lumina.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BAHUBALISID/lumina/issues"
+  },
+  "homepage": "https://github.com/BAHUBALISID/lumina#readme",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "peerDependencies": {
+    "three": ">=0.150.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsup": "^8.4.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
