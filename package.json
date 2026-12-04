@@ -17,6 +17,31 @@
       "types": "./dist/math/index.d.ts",
       "import": "./dist/math/index.js",
       "require": "./dist/math/index.cjs"
+    },
+    "./lighting": {
+      "types": "./dist/lighting/index.d.ts",
+      "import": "./dist/lighting/index.js",
+      "require": "./dist/lighting/index.cjs"
+    },
+    "./pose": {
+      "types": "./dist/pose/index.d.ts",
+      "import": "./dist/pose/index.js",
+      "require": "./dist/pose/index.cjs"
+    },
+    "./planes": {
+      "types": "./dist/planes/index.d.ts",
+      "import": "./dist/planes/index.js",
+      "require": "./dist/planes/index.cjs"
+    },
+    "./pnp": {
+      "types": "./dist/pnp/index.d.ts",
+      "import": "./dist/pnp/index.js",
+      "require": "./dist/pnp/index.cjs"
+    },
+    "./occlusion": {
+      "types": "./dist/occlusion/index.d.ts",
+      "import": "./dist/occlusion/index.js",
+      "require": "./dist/occlusion/index.cjs"
     }
   },
   "files": [
@@ -29,7 +54,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "bench": "npm run build && node --expose-gc bench/math.bench.mjs",
+    "bench": "npm run build && node --expose-gc bench/math.bench.mjs && node --expose-gc bench/ar-pipeline.bench.mjs",
     "size": "npm run build && node scripts/check-size.mjs"
   },
   "keywords": [

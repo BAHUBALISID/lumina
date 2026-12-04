@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { defineConfig } from 'tsup';
+import { defineConfig, type Options } from 'tsup';
 
 const entries: Record<string, string> = {
   index: 'src/index.ts',
@@ -14,6 +14,25 @@ for (const mod of optionalModules) {
   }
 }
 
+type EsbuildPlugin = NonNullable<Options['esbuildPlugins']>[number];
+
+const crossEntryExternalPlugin: EsbuildPlugin = {
+  name: 'lumina-cross-entry-external',
+  setup(build) {
+    const ext = build.initialOptions.format === 'cjs' ? '.cjs' : '.js';
+    build.onResolve({ filter: /\/index(\.js)?$/ }, (args) => {
+      const importer = args.importer.replace(/\\/g, '/');
+      if (importer.endsWith('/src/index.ts') && args.path.startsWith('./')) {
+        return { path: args.path.replace(/\.js$/, ext), external: true };
+      }
+      if (args.path === '../math/index.js' && importer.includes('/src/')) {
+        return { path: `../math/index${ext}`, external: true };
+      }
+      return undefined;
+    });
+  },
+};
+
 export default defineConfig({
   entry: entries,
   format: ['esm', 'cjs'],
@@ -25,6 +44,7 @@ export default defineConfig({
   splitting: true,
   target: 'es2022',
   outDir: 'dist',
+  esbuildPlugins: [crossEntryExternalPlugin],
   outExtension({ format }) {
     return {
       js: format === 'cjs' ? '.cjs' : '.js',

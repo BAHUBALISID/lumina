@@ -1,5 +1,8 @@
-import { Mat3 } from './mat3.js';
-import { Vec3 } from './vec3.js';
+import type { Mat3 } from './mat3.js';
+import type { Vec3 } from './vec3.js';
+
+const Q_V3 = new Float32Array(3);
+const Q_E4 = new Float32Array(4);
 
 /** Unit quaternion stored as a `Float32Array(4)` in `[x, y, z, w]` order. */
 export type Quat = Float32Array;
@@ -13,9 +16,7 @@ export const Quat = {
   },
 
   identity(out: Quat): Quat {
-    out[0] = 0;
-    out[1] = 0;
-    out[2] = 0;
+    out[0] = out[1] = out[2] = 0;
     out[3] = 1;
     return out;
   },
@@ -54,25 +55,17 @@ export const Quat = {
   },
 
   length(q: Quat): number {
-    const x = q[0], y = q[1], z = q[2], w = q[3];
-    return Math.sqrt(x * x + y * y + z * z + w * w);
+    return Math.sqrt(Quat.lengthSq(q));
   },
 
   normalize(out: Quat, q: Quat): Quat {
-    const x = q[0], y = q[1], z = q[2], w = q[3];
-    const lenSq = x * x + y * y + z * z + w * w;
-    if (lenSq <= 1e-24) {
-      out[0] = 0;
-      out[1] = 0;
-      out[2] = 0;
-      out[3] = 1;
-      return out;
-    }
+    const lenSq = Quat.lengthSq(q);
+    if (lenSq <= 1e-24) return Quat.identity(out);
     const inv = 1 / Math.sqrt(lenSq);
-    out[0] = x * inv;
-    out[1] = y * inv;
-    out[2] = z * inv;
-    out[3] = w * inv;
+    out[0] = q[0] * inv;
+    out[1] = q[1] * inv;
+    out[2] = q[2] * inv;
+    out[3] = q[3] * inv;
     return out;
   },
 
@@ -104,13 +97,9 @@ export const Quat = {
     const ax = axis[0], ay = axis[1], az = axis[2];
     const norm = Math.sqrt(ax * ax + ay * ay + az * az);
     if (norm <= 1e-12) return Quat.identity(out);
-    const half = angleRad * 0.5;
-    const s = Math.sin(half) / norm;
-    out[0] = ax * s;
-    out[1] = ay * s;
-    out[2] = az * s;
-    out[3] = Math.cos(half);
-    return out;
+    const s = angleRad / norm;
+    Q_V3[0] = ax * s; Q_V3[1] = ay * s; Q_V3[2] = az * s;
+    return Quat.exp(out, Q_V3);
   },
 
   /** Exponential map `so(3) -> SO(3)` turning a small rotation vector `omega` into unit quaternion. */
@@ -161,11 +150,13 @@ export const Quat = {
     return out;
   },
 
-  /** Convert column-major 3x3 rotation matrix `m` into unit quaternion using Shepperd's method. */
-  fromMat3(out: Quat, m: Mat3): Quat {
+  /** Convert column-major 3x3 (stride `3`) or upper-3x3 of 4x4 (stride `4`) matrix `m` into unit quaternion. */
+  fromMat3(out: Quat, m: Mat3, colStride = 3): Quat {
+    const c1 = colStride;
+    const c2 = colStride * 2;
     const m00 = m[0], m10 = m[1], m20 = m[2];
-    const m01 = m[3], m11 = m[4], m21 = m[5];
-    const m02 = m[6], m12 = m[7], m22 = m[8];
+    const m01 = m[c1], m11 = m[c1 + 1], m21 = m[c1 + 2];
+    const m02 = m[c2], m12 = m[c2 + 1], m22 = m[c2 + 2];
     const trace = m00 + m11 + m22;
 
     if (trace > 0) {
@@ -223,11 +214,7 @@ export const Quat = {
       bw = -bw;
     }
     if (cosHalf > 0.9995) {
-      out[0] = a[0] + (bx - a[0]) * t;
-      out[1] = a[1] + (by - a[1]) * t;
-      out[2] = a[2] + (bz - a[2]) * t;
-      out[3] = a[3] + (bw - a[3]) * t;
-      return Quat.normalize(out, out);
+      return Quat.nlerp(out, a, b, t);
     }
     const halfTheta = Math.acos(Math.min(1, cosHalf));
     const invSin = 1 / Math.sin(halfTheta);
@@ -242,13 +229,8 @@ export const Quat = {
 
   /** Geodesic rotation angle between two unit quaternions in radians `[0, pi]`. */
   angularDistance(a: Quat, b: Quat): number {
-    const ax = a[0], ay = a[1], az = a[2], aw = a[3];
-    const bx = b[0], by = b[1], bz = b[2], bw = b[3];
-    // Relative quaternion e = conj(a) * b avoids acos(1 - eps) sqrt precision loss
-    const ex = aw * bx - ax * bw - ay * bz + az * by;
-    const ey = aw * by + ax * bz - ay * bw - az * bx;
-    const ez = aw * bz - ax * by + ay * bx - az * bw;
-    const ew = Math.abs(aw * bw + ax * bx + ay * by + az * bz);
-    return 2 * Math.atan2(Math.sqrt(ex * ex + ey * ey + ez * ez), ew);
+    Quat.mul(Q_E4, Quat.conjugate(Q_E4, a), b);
+    const im = Math.sqrt(Q_E4[0] * Q_E4[0] + Q_E4[1] * Q_E4[1] + Q_E4[2] * Q_E4[2]);
+    return 2 * Math.atan2(im, Math.abs(Q_E4[3]));
   },
 } as const;

@@ -19,9 +19,7 @@ export const Vec3 = {
   },
 
   zero(out: Vec3): Vec3 {
-    out[0] = 0;
-    out[1] = 0;
-    out[2] = 0;
+    out[0] = out[1] = out[2] = 0;
     return out;
   },
 
@@ -92,10 +90,7 @@ export const Vec3 = {
   },
 
   length(a: Vec3): number {
-    const x = a[0];
-    const y = a[1];
-    const z = a[2];
-    return Math.sqrt(x * x + y * y + z * z);
+    return Math.sqrt(Vec3.lengthSq(a));
   },
 
   distanceSq(a: Vec3, b: Vec3): number {
@@ -106,28 +101,17 @@ export const Vec3 = {
   },
 
   distance(a: Vec3, b: Vec3): number {
-    const dx = a[0] - b[0];
-    const dy = a[1] - b[1];
-    const dz = a[2] - b[2];
-    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    return Math.sqrt(Vec3.distanceSq(a, b));
   },
 
   /** Normalize `a` into `out`; writes zero vector if norm is near zero. */
   normalize(out: Vec3, a: Vec3): Vec3 {
-    const x = a[0];
-    const y = a[1];
-    const z = a[2];
-    const lenSq = x * x + y * y + z * z;
-    if (lenSq <= 1e-24) {
-      out[0] = 0;
-      out[1] = 0;
-      out[2] = 0;
-      return out;
-    }
+    const lenSq = Vec3.lengthSq(a);
+    if (lenSq <= 1e-24) return Vec3.zero(out);
     const inv = 1 / Math.sqrt(lenSq);
-    out[0] = x * inv;
-    out[1] = y * inv;
-    out[2] = z * inv;
+    out[0] = a[0] * inv;
+    out[1] = a[1] * inv;
+    out[2] = a[2] * inv;
     return out;
   },
 

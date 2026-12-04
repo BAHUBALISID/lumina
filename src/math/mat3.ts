@@ -1,4 +1,7 @@
+import { Quat } from './quat.js';
 import { Vec3 } from './vec3.js';
+
+const Q_TMP = new Float32Array(4);
 
 /**
  * Column-major 3x3 matrix stored as a `Float32Array(9)`.
@@ -10,48 +13,23 @@ export const Mat3 = {
   /** Allocate a new 3x3 identity matrix (initialization only). */
   create(): Mat3 {
     const out = new Float32Array(9);
-    out[0] = 1;
-    out[4] = 1;
-    out[8] = 1;
+    out[0] = out[4] = out[8] = 1;
     return out;
   },
 
   identity(out: Mat3): Mat3 {
-    out[0] = 1;
-    out[1] = 0;
-    out[2] = 0;
-    out[3] = 0;
-    out[4] = 1;
-    out[5] = 0;
-    out[6] = 0;
-    out[7] = 0;
-    out[8] = 1;
+    out.fill(0, 0, 9);
+    out[0] = out[4] = out[8] = 1;
     return out;
   },
 
   zero(out: Mat3): Mat3 {
-    out[0] = 0;
-    out[1] = 0;
-    out[2] = 0;
-    out[3] = 0;
-    out[4] = 0;
-    out[5] = 0;
-    out[6] = 0;
-    out[7] = 0;
-    out[8] = 0;
+    out.fill(0, 0, 9);
     return out;
   },
 
   copy(out: Mat3, a: Mat3): Mat3 {
-    out[0] = a[0];
-    out[1] = a[1];
-    out[2] = a[2];
-    out[3] = a[3];
-    out[4] = a[4];
-    out[5] = a[5];
-    out[6] = a[6];
-    out[7] = a[7];
-    out[8] = a[8];
+    for (let i = 0; i < 9; i++) out[i] = a[i];
     return out;
   },
 
@@ -122,74 +100,17 @@ export const Mat3 = {
 
   /** Alias-safe column-major product `out = a * b`. */
   mul(out: Mat3, a: Mat3, b: Mat3): Mat3 {
-    const a00 = a[0], a10 = a[1], a20 = a[2];
-    const a01 = a[3], a11 = a[4], a21 = a[5];
-    const a02 = a[6], a12 = a[7], a22 = a[8];
-
-    const b00 = b[0], b10 = b[1], b20 = b[2];
-    const b01 = b[3], b11 = b[4], b21 = b[5];
-    const b02 = b[6], b12 = b[7], b22 = b[8];
-
-    out[0] = a00 * b00 + a01 * b10 + a02 * b20;
-    out[1] = a10 * b00 + a11 * b10 + a12 * b20;
-    out[2] = a20 * b00 + a21 * b10 + a22 * b20;
-
-    out[3] = a00 * b01 + a01 * b11 + a02 * b21;
-    out[4] = a10 * b01 + a11 * b11 + a12 * b21;
-    out[5] = a20 * b01 + a21 * b11 + a22 * b21;
-
-    out[6] = a00 * b02 + a01 * b12 + a02 * b22;
-    out[7] = a10 * b02 + a11 * b12 + a12 * b22;
-    out[8] = a20 * b02 + a21 * b12 + a22 * b22;
-    return out;
+    return mul3(out, a, b, 1, 3, 1, 3);
   },
 
   /** Alias-safe `out = a^T * b`. */
   mulTransposeLeft(out: Mat3, a: Mat3, b: Mat3): Mat3 {
-    const a00 = a[0], a10 = a[1], a20 = a[2];
-    const a01 = a[3], a11 = a[4], a21 = a[5];
-    const a02 = a[6], a12 = a[7], a22 = a[8];
-
-    const b00 = b[0], b10 = b[1], b20 = b[2];
-    const b01 = b[3], b11 = b[4], b21 = b[5];
-    const b02 = b[6], b12 = b[7], b22 = b[8];
-
-    out[0] = a00 * b00 + a10 * b10 + a20 * b20;
-    out[1] = a01 * b00 + a11 * b10 + a21 * b20;
-    out[2] = a02 * b00 + a12 * b10 + a22 * b20;
-
-    out[3] = a00 * b01 + a10 * b11 + a20 * b21;
-    out[4] = a01 * b01 + a11 * b11 + a21 * b21;
-    out[5] = a02 * b01 + a12 * b11 + a22 * b21;
-
-    out[6] = a00 * b02 + a10 * b12 + a20 * b22;
-    out[7] = a01 * b02 + a11 * b12 + a21 * b22;
-    out[8] = a02 * b02 + a12 * b12 + a22 * b22;
-    return out;
+    return mul3(out, a, b, 3, 1, 1, 3);
   },
 
   /** Alias-safe `out = a * b^T` (commonly needed in EKF covariance `F * P * F^T`). */
   mulTransposeRight(out: Mat3, a: Mat3, b: Mat3): Mat3 {
-    const a00 = a[0], a10 = a[1], a20 = a[2];
-    const a01 = a[3], a11 = a[4], a21 = a[5];
-    const a02 = a[6], a12 = a[7], a22 = a[8];
-
-    const b00 = b[0], b10 = b[1], b20 = b[2];
-    const b01 = b[3], b11 = b[4], b21 = b[5];
-    const b02 = b[6], b12 = b[7], b22 = b[8];
-
-    out[0] = a00 * b00 + a01 * b01 + a02 * b02;
-    out[1] = a10 * b00 + a11 * b01 + a12 * b02;
-    out[2] = a20 * b00 + a21 * b01 + a22 * b02;
-
-    out[3] = a00 * b10 + a01 * b11 + a02 * b12;
-    out[4] = a10 * b10 + a11 * b11 + a12 * b12;
-    out[5] = a20 * b10 + a21 * b11 + a22 * b12;
-
-    out[6] = a00 * b20 + a01 * b21 + a02 * b22;
-    out[7] = a10 * b20 + a11 * b21 + a12 * b22;
-    out[8] = a20 * b20 + a21 * b21 + a22 * b22;
-    return out;
+    return mul3(out, a, b, 1, 3, 3, 1);
   },
 
   mulVec(out: Vec3, m: Mat3, v: Vec3): Vec3 {
@@ -404,43 +325,7 @@ export const Mat3 = {
     }
 
     if (cosTheta <= -0.9999) {
-      // Near theta = pi singularity: extract unit axis from diagonal of R + I
-      const theta = Math.atan2(sinTheta, cosTheta);
-      let ax: number;
-      let ay: number;
-      let az: number;
-      if (r00 >= r11 && r00 >= r22) {
-        const d = Math.sqrt(Math.max(0, 1 + r00 - r11 - r22));
-        ax = 0.5 * d;
-        const inv = d > 1e-12 ? 0.5 / d : 0;
-        ay = (r01 + r10) * inv;
-        az = (r02 + r20) * inv;
-      } else if (r11 >= r22) {
-        const d = Math.sqrt(Math.max(0, 1 + r11 - r00 - r22));
-        ay = 0.5 * d;
-        const inv = d > 1e-12 ? 0.5 / d : 0;
-        ax = (r01 + r10) * inv;
-        az = (r12 + r21) * inv;
-      } else {
-        const d = Math.sqrt(Math.max(0, 1 + r22 - r00 - r11));
-        az = 0.5 * d;
-        const inv = d > 1e-12 ? 0.5 / d : 0;
-        ax = (r02 + r20) * inv;
-        ay = (r12 + r21) * inv;
-      }
-      const norm = Math.sqrt(ax * ax + ay * ay + az * az);
-      if (norm > 1e-12) {
-        const sSign = ax * sx + ay * sy + az * sz < 0 ? -1 : 1;
-        const k = (theta * sSign) / norm;
-        out[0] = ax * k;
-        out[1] = ay * k;
-        out[2] = az * k;
-      } else {
-        out[0] = 0;
-        out[1] = 0;
-        out[2] = 0;
-      }
-      return out;
+      return Quat.log(out, Quat.fromMat3(Q_TMP, r));
     }
 
     const theta = Math.atan2(sinTheta, cosTheta);
@@ -484,3 +369,26 @@ export const Mat3 = {
     return out;
   },
 } as const;
+
+const M3_TMP = new Float32Array(9);
+
+function mul3(
+  out: Mat3,
+  a: Mat3,
+  b: Mat3,
+  ra: number,
+  ca: number,
+  rb: number,
+  cb: number,
+): Mat3 {
+  for (let c = 0; c < 3; c++) {
+    const bc = c * cb;
+    const b0 = b[bc], b1 = b[rb + bc], b2 = b[2 * rb + bc];
+    for (let r = 0; r < 3; r++) {
+      const ar = r * ra;
+      M3_TMP[c * 3 + r] = a[ar] * b0 + a[ar + ca] * b1 + a[ar + 2 * ca] * b2;
+    }
+  }
+  for (let i = 0; i < 9; i++) out[i] = M3_TMP[i];
+  return out;
+}

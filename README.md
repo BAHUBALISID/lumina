@@ -1,39 +1,95 @@
 # lumina
 
-Ultra-lightweight, zero-dependency, zero-allocation TypeScript engine for WebAR, WebXR, and Three.js — designed to deliver ARKit/ARCore-class lighting, pose stability, plane solving, PnP estimation, and depth occlusion strictly under a **1 ms CPU frame budget**.
+Ultra-lightweight, zero-dependency, zero-allocation TypeScript engine for WebAR, WebXR, and Three.js — delivering realistic lighting, pose stability, plane detection, PnP localization, and depth occlusion strictly under a **1 ms CPU frame budget**.
 
-## Architecture & Roadmap
+## Subpath Modules (Tree-Shakeable ESM & CJS)
 
-- `lumina/math` — **Zero-Allocation Math Kernel** (`Vec3`, `Mat3`, `Mat4`, `Quat`, `Jacobi3x3`) *(implemented)*
-- `lumina/lighting` — **Spherical Harmonics Lighting** (L2 9-coeff SH from downsampled 32×32 frame + EMA + GLSL ES 3.00 irradiance & shadow catcher) *(Module 1)*
-- `lumina/pose` — **6-DoF Pose Stabilizer** (SE(3) Error-State EKF fusing WebXR/PnP + IMU) *(Module 2)*
-- `lumina/planes` — **Fast RANSAC + Jacobi Plane Solver + 2D Monotone Chain Convex Hull** *(Module 3)*
-- `lumina/pnp` — **Compact EPnP + Bounded Levenberg-Marquardt Pose Estimator** *(Module 4)*
-- `lumina/occlusion` — **2-Pass Separable GPU Joint Bilateral / Guided Filter Depth Occlusion** *(Module 5)*
+| Subpath | Module | Role |
+| --- | --- | --- |
+| `lumina/math` | Math Kernel | Zero-alloc `Vec3`, `Mat3`, `Mat4`, `Quat`, `Jacobi3x3` |
+| `lumina/lighting` | Spherical Harmonics | 32×32 LUT L2 SH probe + EMA smoothing + GLSL ES 3.00 irradiance & contact shadow |
+| `lumina/pose` | 6-DoF Stabilizer | SE(3) Error-State EKF (`exp`/`log` manifold) fusing WebXR/PnP + IMU |
+| `lumina/planes` | Plane Solver | Early-exit adaptive RANSAC + Jacobi 3×3 eigensolver + Monotone Chain convex hull |
+| `lumina/pnp` | EPnP + LM | Compact EPnP (`N=1`) + planar DLT + Horn alignment + bounded SE(3) Levenberg-Marquardt |
+| `lumina/occlusion` | Depth Occlusion | 2-pass separable GLSL ES 3.00 Joint Bilateral upsampling + anti-aliased alpha mask |
 
-## Design Principles
+---
 
-- **Zero allocations in `update()` / `requestAnimationFrame`:** All outputs are written into caller-owned `Float32Array` buffers (`Vec3`, `Mat3`, `Mat4`, `Quat`, `Jacobi3x3Workspace`) using scalar register arithmetic so GC stays silent.
-- **Native WebGL / WebXR / Three.js binary layout:** Column-major `Mat3` (`Float32Array(9)`), column-major `Mat4` (`Float32Array(16)`), and `[x, y, z, w]` `Quat` (`Float32Array(4)`).
-- **Zero runtime dependencies:** `three` is strictly an optional peer dependency.
+## 10-Line Three.js / WebXR Snippets
 
-## Quick Three.js / WebXR Integration (`lumina/math`)
-
+### Module 1: `lumina/lighting` (L2 SH + Soft Contact Shadow)
 ```ts
 import * as THREE from 'three';
-import { Jacobi3x3, Mat3, Mat4, Quat, Vec3 } from 'lumina/math';
+import { SHLightingEstimator, applySHToThreeCoefficients } from 'lumina/lighting';
 
-const q = Quat.create(), p = Vec3.create(), invPose = Mat4.create();
-const cov = Mat3.create(), jacobi = Jacobi3x3.createWorkspace(), nrm = Vec3.create();
-const xrMatrix = new THREE.Matrix4(); // Reused once outside loop
+const shProbe = new SHLightingEstimator({ width: 32, height: 32, sampleHz: 12 });
+const lightProbe = new THREE.LightProbe();
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
 
-function updateXRFrame(pose: XRPose, mesh: THREE.Object3D) {
-  Mat4.invertRigid(invPose, pose.transform.matrix);
-  Mat4.toQuatTranslation(q, p, invPose);
-  Jacobi3x3.solve(jacobi, cov);
-  Jacobi3x3.extractEigenvector(nrm, jacobi, 2);
-  xrMatrix.fromArray(invPose).decompose(mesh.position, mesh.quaternion, mesh.scale);
+function updateLighting(smallRgba32x32: Uint8ClampedArray, nowMs: number, dt: number) {
+  shProbe.update(smallRgba32x32, nowMs, dt);
+  applySHToThreeCoefficients(lightProbe.sh.coefficients, shProbe.coeffs);
+  keyLight.position.set(shProbe.dominantDirection[0], shProbe.dominantDirection[1], shProbe.dominantDirection[2]);
 }
+```
+
+### Module 2: `lumina/pose` (6-DoF ES-EKF Pose Stabilizer)
+```ts
+import * as THREE from 'three';
+import { Mat4, Quat, Vec3 } from 'lumina/math';
+import { PoseStabilizer } from 'lumina/pose';
+
+const stabilizer = new PoseStabilizer();
+const rawPos = Vec3.create(), rawQuat = Quat.create();
+
+function stabilizeXR(xrPose: XRPose, dt: number, gyro: Vec3, anchorObj: THREE.Object3D) {
+  Mat4.toQuatTranslation(rawQuat, rawPos, xrPose.transform.matrix);
+  stabilizer.step(rawPos, rawQuat, dt, { gyro });
+  stabilizer.applyToObject3D(anchorObj);
+}
+```
+
+### Module 3: `lumina/planes` (RANSAC + Convex Hull Table/Floor Mesh)
+```ts
+import * as THREE from 'three';
+import { PlaneDetector } from 'lumina/planes';
+
+const detector = new PlaneDetector({ maxPoints: 2048, distanceThreshold: 0.015 });
+const planeMesh = new THREE.Mesh(new THREE.BufferGeometry());
+
+function fitHitTestCloud(cloudXYZ: Float32Array, count: number) {
+  const plane = detector.detect(cloudXYZ, count);
+  if (!plane.found) return;
+  planeMesh.position.set(plane.centroid[0], plane.centroid[1], plane.centroid[2]);
+  planeMesh.lookAt(plane.centroid[0] + plane.normal[0], plane.centroid[1] + plane.normal[1], plane.centroid[2] + plane.normal[2]);
+}
+```
+
+### Module 4: `lumina/pnp` (Image Target / Marker Localization)
+```ts
+import * as THREE from 'three';
+import { PnPSolver } from 'lumina/pnp';
+
+const pnp = new PnPSolver({ maxPoints: 64, maxIterations: 8 });
+const camIntrinsics = { fx: 640, fy: 640, cx: 320, cy: 240 };
+
+function localizeMarker(pts3D: Float32Array, pts2D: Float32Array, n: number, targetObj: THREE.Object3D) {
+  const res = pnp.solve(pts3D, pts2D, camIntrinsics, n);
+  if (!res.success) return;
+  targetObj.matrixAutoUpdate = false;
+  targetObj.matrix.fromArray(res.worldToCamera);
+}
+```
+
+### Module 5: `lumina/occlusion` (Separable Joint Bilateral Depth Occlusion)
+```ts
+import * as THREE from 'three';
+import { JOINT_BILATERAL_PASS_GLSL, OCCLUSION_MASK_GLSL, OCCLUSION_VERTEX_GLSL, createSeparableOcclusionUniforms } from 'lumina/occlusion';
+
+const { horizontal, vertical } = createSeparableOcclusionUniforms(640, 480);
+const passH = new THREE.RawShaderMaterial({ vertexShader: OCCLUSION_VERTEX_GLSL, fragmentShader: JOINT_BILATERAL_PASS_GLSL, uniforms: { ... } });
+const passV = new THREE.RawShaderMaterial({ vertexShader: OCCLUSION_VERTEX_GLSL, fragmentShader: JOINT_BILATERAL_PASS_GLSL, uniforms: { ... } });
+const maskMat = new THREE.RawShaderMaterial({ vertexShader: OCCLUSION_VERTEX_GLSL, fragmentShader: OCCLUSION_MASK_GLSL, transparent: true });
 ```
 
 ## Scripts
