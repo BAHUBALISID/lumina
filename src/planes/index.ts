@@ -13,7 +13,7 @@ export interface PlaneDetectorOptions {
 export interface DetectedPlane {
   found: boolean;
   readonly normal: Vec3;
-  offset: number;
+  readonly offset: number;
   readonly centroid: Vec3;
   readonly tangentU: Vec3;
   readonly tangentV: Vec3;
@@ -46,16 +46,18 @@ export class PlaneDetector {
     this.maxPoints = maxN;
     const v: Vec3[] = [];
     for (let i = 0; i < 6; i++) v.push(Vec3.create());
+    const cfg = new Float64Array([
+      maxN,
+      options.distanceThreshold ?? 0.02,
+      options.maxIterations ?? 96,
+      options.minInliers ?? 12,
+      options.scoreSampleCap ?? 256,
+      Math.log(Math.max(1e-6, 1 - (options.confidence ?? 0.99))),
+      (options.seed ?? 0x9e3779b9) >>> 0,
+      0,
+    ]);
     this.x = {
-      cfg: new Float64Array([
-        maxN,
-        options.distanceThreshold ?? 0.02,
-        options.maxIterations ?? 96,
-        options.minInliers ?? 12,
-        options.scoreSampleCap ?? 256,
-        Math.log(Math.max(1e-6, 1 - (options.confidence ?? 0.99))),
-        (options.seed ?? 0x9e3779b9) >>> 0,
-      ]),
+      cfg,
       cov: Mat3.create(),
       j: Jacobi3x3.createWorkspace(),
       proj: new Float32Array(maxN * 2),
@@ -66,7 +68,7 @@ export class PlaneDetector {
     this.result = {
       found: false,
       normal: Vec3.create(0, 1, 0),
-      offset: 0,
+      get offset() { return cfg[7]; },
       centroid: Vec3.create(),
       tangentU: Vec3.create(1, 0, 0),
       tangentV: Vec3.create(0, 0, 1),
@@ -159,7 +161,7 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
   if (expectedNormal && dot3(res.normal, expectedNormal) < 0) {
     Vec3.negate(res.normal, res.normal); Vec3.negate(res.tangentV, res.tangentV);
   }
-  res.offset = -dot3(res.normal, res.centroid);
+  c[7] = -dot3(res.normal, res.centroid);
   res.inlierCount = nIn;
 
   const proj = x.proj;

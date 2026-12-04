@@ -21,7 +21,7 @@ export interface PnPResult {
   readonly translation: Vec3;
   readonly worldToCamera: Mat4;
   readonly cameraToWorld: Mat4;
-  reprojectionRmsePx: number;
+  readonly reprojectionRmsePx: number;
   iterations: number;
 }
 
@@ -31,17 +31,18 @@ const O_JTE = 12;
 const O_D6 = 18;
 const O_CAM = 24; // [fx, fy, cx, cy, huber, costOut, bestErr, c0x, c0y, c0z, scale]
 const O_W = 35;
-const O_SK = 36; // 3 floats
-const O_A6 = 39;
-const O_JTJ = 75;
-const O_DW = 111;
-const O_RX = 117;
-const O_RY = 129;
-const O_C1 = 141;
-const O_EIG = 153;
-const O_G = 165;
-const O_V = 309;
-const O_AL = 453;
+const O_RMSE = 36;
+const O_SK = 37; // 3 floats
+const O_A6 = 40;
+const O_JTJ = 76;
+const O_DW = 112;
+const O_RX = 118;
+const O_RY = 130;
+const O_C1 = 142;
+const O_EIG = 154;
+const O_G = 166;
+const O_V = 310;
+const O_AL = 454;
 
 interface PnPCtx {
   readonly j3: Jacobi3x3Workspace;
@@ -71,11 +72,13 @@ export class PnPSolver {
     const v: Vec3[] = [];
     for (let i = 0; i < 4; i++) v.push(Vec3.create());
     const n = this.maxPoints;
+    const f = new Float64Array(O_AL + n * 9);
+    f[O_RMSE] = Infinity;
     this.x = {
       j3: Jacobi3x3.createWorkspace(),
       m,
       v,
-      f: new Float64Array(O_AL + n * 9),
+      f,
       nxy: O_AL + n * 4,
       pc: O_AL + n * 6,
     };
@@ -86,7 +89,7 @@ export class PnPSolver {
       translation: Vec3.create(),
       worldToCamera: Mat4.create(),
       cameraToWorld: Mat4.create(),
-      reprojectionRmsePx: Infinity,
+      get reprojectionRmsePx() { return f[O_RMSE]; },
       iterations: 0,
     };
   }
@@ -117,11 +120,11 @@ function solvePnP(
   s: PnPCtx, cfg: Float64Array, res: PnPResult, p3: Float32Array, p2: Float32Array,
   k: CameraIntrinsics, n: number, initR?: Mat3, initT?: Vec3,
 ): PnPResult {
-  res.success = false; res.reprojectionRmsePx = Infinity; res.iterations = 0;
+  const f = s.f;
+  res.success = false; f[O_RMSE] = Infinity; res.iterations = 0;
   const fx = k.fx, fy = k.fy, cx = k.cx, cy = k.cy;
   if (n < 4 || fx <= 0 || fy <= 0) return res;
 
-  const f = s.f;
   f[O_CAM] = fx; f[O_CAM + 1] = fy; f[O_CAM + 2] = cx; f[O_CAM + 3] = cy; f[O_CAM + 4] = cfg[2];
 
   const cov = s.m[0], candR = s.m[1], bestR = s.m[2], dR = s.m[3], nextR = s.m[4];
@@ -237,9 +240,9 @@ function solvePnP(
   Quat.fromMat3(res.quaternion, res.rotation);
   Mat4.fromMat3Translation(res.worldToCamera, res.rotation, res.translation);
   Mat4.invertRigid(res.cameraToWorld, res.worldToCamera);
-  res.reprojectionRmsePx = evalCost(s, res.rotation, res.translation, p3, p2, n, 0) ? f[O_CAM + 5] : Infinity;
+  f[O_RMSE] = evalCost(s, res.rotation, res.translation, p3, p2, n, 0) ? f[O_CAM + 5] : Infinity;
   res.iterations = iters;
-  res.success = Number.isFinite(res.reprojectionRmsePx);
+  res.success = Number.isFinite(f[O_RMSE]);
   return res;
 }
 
