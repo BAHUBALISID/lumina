@@ -81,8 +81,8 @@ function measureBatch(count) {
   return { elapsedMs, deltaBytes: after - before, sum };
 }
 
-// Warm all optimization tiers cleanly including 12Hz SH extraction & 10Hz plane solver branches
-runBatch(1);
+// Warm all optimization tiers cleanly (outer calls + OSR + 12Hz SH + 10Hz plane branches)
+for (let w = 0; w < 400; w++) runBatch(25);
 for (let i = 0; i < 8000; i++) planeDetector.detect(planeCloud, 256, expectedUp);
 measureBatch(20000);
 measureBatch(10000);
