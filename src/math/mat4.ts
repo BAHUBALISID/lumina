@@ -158,7 +158,7 @@ export const Mat4 = {
     Vec3.cross(M4_X, up, M4_Z);
     if (Vec3.lengthSq(M4_X) <= 1e-24) {
       const fx = Math.abs(M4_Z[0]) < 0.9 ? 1 : 0;
-      Vec3.set(M4_Y, fx, fx ^ 1, 0);
+      M4_Y[0] = fx; M4_Y[1] = fx ^ 1; M4_Y[2] = 0;
       Vec3.cross(M4_X, M4_Y, M4_Z);
     }
     Vec3.normalize(M4_X, M4_X);

@@ -216,9 +216,8 @@ function solvePnP(
       if (chol6(f)) {
         let stepSq = 0;
         for (let i = 0; i < 6; i++) stepSq += f[O_D6 + i] * f[O_D6 + i];
-        Vec3.set(omg, f[O_D6], f[O_D6 + 1], f[O_D6 + 2]);
+        for (let k = 0; k < 3; k++) { omg[k] = f[O_D6 + k]; nextT[k] = candT[k] + f[O_D6 + 3 + k]; }
         Mat3.orthonormalize(nextR, Mat3.mul(nextR, Mat3.expSO3(dR, omg), candR));
-        Vec3.set(nextT, candT[0] + f[O_D6 + 3], candT[1] + f[O_D6 + 4], candT[2] + f[O_D6 + 5]);
         if (evalCost(s, nextR, nextT, p3, p2, n, 1) && f[O_CAM + 5] < cost) {
           Mat3.copy(candR, nextR); Vec3.copy(candT, nextT);
           evalCost(s, candR, candT, p3, p2, n, 2);
@@ -324,7 +323,7 @@ function solveMinEig(f: Float64Array, dim: number, sweeps: number): number {
 function tryPlanar(s: PnPCtx, pw: Float32Array, n: number): boolean {
   const f = s.f, ev = s.j3.eigenvectors, scale = f[O_CAM + 10], invS = 1 / scale;
   const c0x = f[O_CAM + 7], c0y = f[O_CAM + 8], c0z = f[O_CAM + 9];
-  const B = s.m[0], candR = s.m[1], candT = s.v[0], cw = s.v[2], tmp = s.v[3];
+  const B = s.m[0], candR = s.m[1], candT = s.v[0];
   f.fill(0, O_G, O_G + 81);
   f.fill(0, O_RX, O_RX + 24);
   f[O_W] = 1;
@@ -349,14 +348,15 @@ function tryPlanar(s: PnPCtx, pw: Float32Array, n: number): boolean {
   );
   if (norm <= 1e-12) return false;
 
-  const sc = (candT[2] < 0 ? -1 : 1) / norm;
-  Vec3.scale(candT, candT, sc * scale);
+  const sc = (candT[2] < 0 ? -1 : 1) / norm, k0 = sc * scale;
+  candT[0] *= k0; candT[1] *= k0; candT[2] *= k0;
   if (candT[2] <= 1e-6) return false;
   for (let k = 0; k < 6; k++) B[k] *= sc;
   Mat3.orthonormalize(B, B);
   Mat3.mulTransposeRight(candR, B, ev);
-  Vec3.set(cw, c0x, c0y, c0z);
-  Vec3.sub(candT, candT, Mat3.mulVec(tmp, candR, cw));
+  candT[0] -= candR[0] * c0x + candR[3] * c0y + candR[6] * c0z;
+  candT[1] -= candR[1] * c0x + candR[4] * c0y + candR[7] * c0z;
+  candT[2] -= candR[2] * c0x + candR[5] * c0y + candR[8] * c0z;
   return true;
 }
 
@@ -373,8 +373,8 @@ function hornAlign(s: PnPCtx, pw: Float32Array, n: number, qOut: Quat): boolean 
   Mat3.zero(H);
   for (let i = 0; i < n; i++) {
     const o = i * 3, pco = s.pc + o;
-    Vec3.set(cw, pw[o] - mwx, pw[o + 1] - mwy, pw[o + 2] - mwz);
-    Vec3.set(cc, f[pco] - mcx, f[pco + 1] - mcy, f[pco + 2] - mcz);
+    cw[0] = pw[o] - mwx; cw[1] = pw[o + 1] - mwy; cw[2] = pw[o + 2] - mwz;
+    cc[0] = f[pco] - mcx; cc[1] = f[pco + 1] - mcy; cc[2] = f[pco + 2] - mcz;
     Mat3.addOuterProduct(H, cw, cc);
   }
   // Negate Horn matrix so smallest eigenvalue of -N gives largest eigenvalue of +N
@@ -387,8 +387,9 @@ function hornAlign(s: PnPCtx, pw: Float32Array, n: number, qOut: Quat): boolean 
   for (let k = 0; k < 4; k++) qOut[k] = f[O_V + (k << 2) + mc];
   Quat.normalize(qOut, qOut);
   Mat3.fromQuat(candR, qOut);
-  Vec3.set(cw, mwx, mwy, mwz); Vec3.set(candT, mcx, mcy, mcz);
-  Vec3.sub(candT, candT, Mat3.mulVec(cc, candR, cw));
+  candT[0] = mcx - (candR[0] * mwx + candR[3] * mwy + candR[6] * mwz);
+  candT[1] = mcy - (candR[1] * mwx + candR[4] * mwy + candR[7] * mwz);
+  candT[2] = mcz - (candR[2] * mwx + candR[5] * mwy + candR[8] * mwz);
   return true;
 }
 

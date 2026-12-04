@@ -144,7 +144,7 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
 
   const invN = 1 / nIn;
   cx *= invN; cy *= invN; cz *= invN;
-  Vec3.set(res.centroid, cx, cy, cz);
+  res.centroid[0] = cx; res.centroid[1] = cy; res.centroid[2] = cz;
 
   Mat3.zero(x.cov);
   for (let i = 0; i < nIn; i++) {
@@ -158,10 +158,11 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
   Jacobi3x3.extractEigenvector(res.tangentV, x.j, 1);
   Jacobi3x3.extractEigenvector(res.normal, x.j, 2);
 
-  if (expectedNormal && dot3(res.normal, expectedNormal) < 0) {
-    Vec3.negate(res.normal, res.normal); Vec3.negate(res.tangentV, res.tangentV);
+  const n = res.normal;
+  if (expectedNormal && n[0] * expectedNormal[0] + n[1] * expectedNormal[1] + n[2] * expectedNormal[2] < 0) {
+    Vec3.negate(n, n); Vec3.negate(res.tangentV, res.tangentV);
   }
-  c[7] = -dot3(res.normal, res.centroid);
+  c[7] = -(n[0] * res.centroid[0] + n[1] * res.centroid[1] + n[2] * res.centroid[2]);
   res.inlierCount = nIn;
 
   const proj = x.proj;
@@ -192,26 +193,21 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
   return res;
 }
 
-function dot3(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
 function shellsortUV(idx: Int32Array, proj: Float32Array, n: number): void {
   let gap = 1;
   while (gap < n / 3) gap = gap * 3 + 1;
   for (; gap > 0; gap = ((gap - 1) / 3) | 0) {
     for (let i = gap; i < n; i++) {
-      const k = idx[i];
+      const k = idx[i], pk = k << 1, ux = proj[pk], vx = proj[pk + 1];
       let j = i;
-      for (; j >= gap && ltUV(proj, k, idx[j - gap]); j -= gap) idx[j] = idx[j - gap];
+      for (; j >= gap; j -= gap) {
+        const b = idx[j - gap], pb = b << 1;
+        if (!(ux < proj[pb] || (ux === proj[pb] && vx < proj[pb + 1]))) break;
+        idx[j] = b;
+      }
       idx[j] = k;
     }
   }
-}
-
-function ltUV(proj: Float32Array, a: number, b: number): boolean {
-  const oa = a << 1, ob = b << 1;
-  return proj[oa] < proj[ob] || (proj[oa] === proj[ob] && proj[oa + 1] < proj[ob + 1]);
 }
 
 function buildMonotoneHull(idx: Int32Array, proj: Float32Array, hull: Int32Array, n: number): number {

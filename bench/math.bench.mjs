@@ -58,9 +58,14 @@ function measureBatch(count) {
   return { elapsedMs, deltaBytes: after - before, checksum };
 }
 
-// 1. Warm JIT across all optimization tiers (outer calls + full-length OSR)
+// 1. Warm JIT across all optimization tiers (wait until concurrent V8 TurboFan settles)
 for (let w = 0; w < 500; w++) runBatch(200);
-measureBatch(200_000);
+measureBatch(50_000);
+for (let p = 0; p < 8; p++) {
+  const a = measureBatch(0);
+  const b = measureBatch(50_000);
+  if (b.deltaBytes <= a.deltaBytes + 512) break;
+}
 measureBatch(200_000);
 
 // 2. Measure 0-iteration baseline vs 200,000-iteration hot loop

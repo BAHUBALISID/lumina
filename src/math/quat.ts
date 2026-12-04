@@ -159,71 +159,39 @@ export const Quat = {
     const m02 = m[c2], m12 = m[c2 + 1], m22 = m[c2 + 2];
     const trace = m00 + m11 + m22;
 
-    if (trace > 0) {
-      const s = 2 * Math.sqrt(trace + 1);
-      const invS = 1 / s;
-      out[0] = (m21 - m12) * invS;
-      out[1] = (m02 - m20) * invS;
-      out[2] = (m10 - m01) * invS;
-      out[3] = 0.25 * s;
-    } else if (m00 >= m11 && m00 >= m22) {
-      const s = 2 * Math.sqrt(Math.max(1e-12, 1 + m00 - m11 - m22));
-      const invS = 1 / s;
-      out[0] = 0.25 * s;
-      out[1] = (m01 + m10) * invS;
-      out[2] = (m02 + m20) * invS;
-      out[3] = (m21 - m12) * invS;
-    } else if (m11 >= m22) {
-      const s = 2 * Math.sqrt(Math.max(1e-12, 1 + m11 - m00 - m22));
-      const invS = 1 / s;
-      out[0] = (m01 + m10) * invS;
-      out[1] = 0.25 * s;
-      out[2] = (m12 + m21) * invS;
-      out[3] = (m02 - m20) * invS;
-    } else {
-      const s = 2 * Math.sqrt(Math.max(1e-12, 1 + m22 - m00 - m11));
-      const invS = 1 / s;
-      out[0] = (m02 + m20) * invS;
-      out[1] = (m12 + m21) * invS;
-      out[2] = 0.25 * s;
-      out[3] = (m10 - m01) * invS;
+    let x = m21 - m12, y = m02 - m20, z = m10 - m01, w = 1 + trace, s = w;
+    if (trace <= 0) {
+      if (m00 >= m11 && m00 >= m22) {
+        s = 1 + m00 - m11 - m22; x = s; y = m01 + m10; z = m02 + m20; w = m21 - m12;
+      } else if (m11 >= m22) {
+        s = 1 + m11 - m00 - m22; x = m01 + m10; y = s; z = m12 + m21; w = m02 - m20;
+      } else {
+        s = 1 + m22 - m00 - m11; x = m02 + m20; y = m12 + m21; z = s; w = m10 - m01;
+      }
     }
+    const k = 0.5 / Math.sqrt(s > 1e-12 ? s : 1e-12);
+    out[0] = x * k; out[1] = y * k; out[2] = z * k; out[3] = w * k;
     return Quat.normalize(out, out);
   },
 
   /** Shortest-arc normalized linear interpolation. */
   nlerp(out: Quat, a: Quat, b: Quat, t: number): Quat {
-    const dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-    const sign = dot < 0 ? -1 : 1;
-    out[0] = a[0] + (b[0] * sign - a[0]) * t;
-    out[1] = a[1] + (b[1] * sign - a[1]) * t;
-    out[2] = a[2] + (b[2] * sign - a[2]) * t;
-    out[3] = a[3] + (b[3] * sign - a[3]) * t;
+    const sign = Quat.dot(a, b) < 0 ? -1 : 1;
+    for (let i = 0; i < 4; i++) out[i] = a[i] + (b[i] * sign - a[i]) * t;
     return Quat.normalize(out, out);
   },
 
   /** Shortest-arc spherical linear interpolation with nlerp fallback when cos(theta) -> 1. */
   slerp(out: Quat, a: Quat, b: Quat, t: number): Quat {
-    let bx = b[0], by = b[1], bz = b[2], bw = b[3];
-    let cosHalf = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
-    if (cosHalf < 0) {
-      cosHalf = -cosHalf;
-      bx = -bx;
-      by = -by;
-      bz = -bz;
-      bw = -bw;
-    }
-    if (cosHalf > 0.9995) {
-      return Quat.nlerp(out, a, b, t);
-    }
+    let cosHalf = Quat.dot(a, b);
+    if (cosHalf > 0.9995 || cosHalf < -0.9995) return Quat.nlerp(out, a, b, t);
+    const sign = cosHalf < 0 ? -1 : 1;
+    cosHalf *= sign;
     const halfTheta = Math.acos(Math.min(1, cosHalf));
     const invSin = 1 / Math.sin(halfTheta);
     const w0 = Math.sin((1 - t) * halfTheta) * invSin;
-    const w1 = Math.sin(t * halfTheta) * invSin;
-    out[0] = a[0] * w0 + bx * w1;
-    out[1] = a[1] * w0 + by * w1;
-    out[2] = a[2] * w0 + bz * w1;
-    out[3] = a[3] * w0 + bw * w1;
+    const w1 = sign * Math.sin(t * halfTheta) * invSin;
+    for (let i = 0; i < 4; i++) out[i] = a[i] * w0 + b[i] * w1;
     return out;
   },
 

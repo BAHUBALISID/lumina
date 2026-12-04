@@ -2,9 +2,6 @@ import { Quat } from './quat.js';
 import { Vec3 } from './vec3.js';
 
 const Q_TMP = new Float32Array(4);
-const M3_X = new Float32Array(3);
-const M3_Y = new Float32Array(3);
-const M3_Z = new Float32Array(3);
 
 /**
  * Column-major 3x3 matrix stored as a `Float32Array(9)`.
@@ -121,27 +118,9 @@ export const Mat3 = {
   },
 
   transpose(out: Mat3, a: Mat3): Mat3 {
-    if (out === a) {
-      const a01 = a[3];
-      const a02 = a[6];
-      const a12 = a[7];
-      out[3] = a[1];
-      out[6] = a[2];
-      out[7] = a[5];
-      out[1] = a01;
-      out[2] = a02;
-      out[5] = a12;
-      return out;
-    }
-    out[0] = a[0];
-    out[1] = a[3];
-    out[2] = a[6];
-    out[3] = a[1];
-    out[4] = a[4];
-    out[5] = a[7];
-    out[6] = a[2];
-    out[7] = a[5];
-    out[8] = a[8];
+    const a01 = a[3], a02 = a[6], a10 = a[1], a12 = a[7], a20 = a[2], a21 = a[5];
+    out[0] = a[0]; out[4] = a[4]; out[8] = a[8];
+    out[1] = a01; out[2] = a02; out[3] = a10; out[5] = a12; out[6] = a20; out[7] = a21;
     return out;
   },
 
@@ -341,15 +320,19 @@ export const Mat3 = {
 
   /** Re-orthonormalize columns via modified Gram-Schmidt preserving right-handed det = +1. */
   orthonormalize(out: Mat3, a: Mat3): Mat3 {
-    Vec3.set(M3_X, a[0], a[1], a[2]);
-    if (Vec3.lengthSq(M3_X) <= 1e-24) return Mat3.identity(out);
-    Vec3.normalize(M3_X, M3_X);
-    Vec3.set(M3_Y, a[3], a[4], a[5]);
-    Vec3.addScaled(M3_Y, M3_Y, M3_X, -Vec3.dot(M3_X, M3_Y));
-    if (Vec3.lengthSq(M3_Y) <= 1e-24) return Mat3.identity(out);
-    Vec3.normalize(M3_Y, M3_Y);
-    Vec3.cross(M3_Z, M3_X, M3_Y);
-    return Mat3.set(out, M3_X[0], M3_X[1], M3_X[2], M3_Y[0], M3_Y[1], M3_Y[2], M3_Z[0], M3_Z[1], M3_Z[2]);
+    let x0 = a[0], x1 = a[1], x2 = a[2], nx = x0 * x0 + x1 * x1 + x2 * x2;
+    if (nx <= 1e-24) return Mat3.identity(out);
+    nx = 1 / Math.sqrt(nx); x0 *= nx; x1 *= nx; x2 *= nx;
+    let y0 = a[3], y1 = a[4], y2 = a[5];
+    const d = x0 * y0 + x1 * y1 + x2 * y2;
+    y0 -= x0 * d; y1 -= x1 * d; y2 -= x2 * d;
+    let ny = y0 * y0 + y1 * y1 + y2 * y2;
+    if (ny <= 1e-24) return Mat3.identity(out);
+    ny = 1 / Math.sqrt(ny); y0 *= ny; y1 *= ny; y2 *= ny;
+    out[0] = x0; out[1] = x1; out[2] = x2;
+    out[3] = y0; out[4] = y1; out[5] = y2;
+    out[6] = x1 * y2 - x2 * y1; out[7] = x2 * y0 - x0 * y2; out[8] = x0 * y1 - x1 * y0;
+    return out;
   },
 } as const;
 

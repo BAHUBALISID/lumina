@@ -23,7 +23,7 @@ interface PoseCtx {
   readonly m: Mat3[]; // 0:Ppp 1:Ppv 2:Pvv 3:Pth 4:Sp 5:invS 6:Kp 7:Kv 8:A 9:B 10:Ft 11:G
   readonly v3: Vec3[]; // 0:sVa 1:sVb 2:sOm
   readonly q4: Quat[]; // 0:sQd 1:sQe 2:sQc
-  readonly cfg: Float64Array; // [qPos, qVel, qRot, rPos, rRot, damp, jumpSq, ready]
+  readonly cfg: Float64Array; // [qPos, qVel, qRot, rPos, rRot, damp, jumpSq, ready, rP, rR, dt, tmp, 0.25, 1]
 }
 
 /**
@@ -64,6 +64,9 @@ export class PoseStabilizer {
         rPos * rPos,
         rRot * rRot,
         1 / 60,
+        0,
+        0.25,
+        1,
       ]),
     };
     this.reset();
@@ -120,7 +123,8 @@ function predictImpl(s: PoseCtx, imu?: ImuFrame): void {
     Mat3.expSO3(m[10], Vec3.negate(v3[0], v3[2]));
     Mat3.mulTransposeRight(Pth, Mat3.mul(m[8], m[10], Pth), m[10]);
   }
-  addDiag(Pth, c[2] * dt);
+  c[11] = c[2] * dt;
+  addDiag(Pth, c, 11);
 
   const hasAcc = imu?.accel !== undefined;
   const gamma = Math.exp((hasAcc ? -0.25 : -1) * c[5] * dt);
@@ -143,29 +147,28 @@ function predictImpl(s: PoseCtx, imu?: ImuFrame): void {
     Ppv[i] = gamma * (Ppv[i] + dt * Pvv[i]);
     Pvv[i] *= g2;
   }
-  addDiag(Ppp, c[0] * dt);
-  addDiag(Pvv, c[1] * dt);
+  c[11] = c[0] * dt; addDiag(Ppp, c, 11);
+  c[11] = c[1] * dt; addDiag(Pvv, c, 11);
 }
 
 function updateImpl(s: PoseCtx, zPos: Vec3, zQuat: Quat): void {
   const c = s.cfg, m = s.m, v3 = s.v3, q4 = s.q4;
-  const rPos = c[8], rRot = c[9];
   const Ppp = m[0], Ppv = m[1], Pvv = m[2], Pth = m[3];
 
   const dx = s.p[0] - zPos[0], dy = s.p[1] - zPos[1], dz = s.p[2] - zPos[2];
   if (c[7] === 0 || dx * dx + dy * dy + dz * dz > c[6]) {
     Vec3.copy(s.p, zPos); Vec3.zero(s.v); Quat.normalize(s.q, zQuat);
-    addDiag(Mat3.zero(Ppp), rPos);
+    addDiag(Mat3.zero(Ppp), c, 8);
     Mat3.zero(Ppv);
-    addDiag(Mat3.zero(Pvv), 0.25);
-    addDiag(Mat3.zero(Pth), rRot);
+    addDiag(Mat3.zero(Pvv), c, 12);
+    addDiag(Mat3.zero(Pth), c, 9);
     c[7] = 1;
     return;
   }
 
   const Sp = m[4], invS = m[5], Kp = m[6], Kv = m[7], A = m[8], B = m[9];
   Vec3.sub(v3[0], zPos, s.p);
-  if (Mat3.invert(invS, addDiag(Mat3.copy(Sp, Ppp), rPos))) {
+  if (Mat3.invert(invS, addDiag(Mat3.copy(Sp, Ppp), c, 8))) {
     Mat3.mul(Kp, Ppp, invS);
     Mat3.mulTransposeLeft(Kv, Ppv, invS);
     Vec3.add(s.p, s.p, Mat3.mulVec(v3[1], Kp, v3[0]));
@@ -176,20 +179,21 @@ function updateImpl(s: PoseCtx, zPos: Vec3, zQuat: Quat): void {
   }
 
   Quat.log(v3[0], Quat.mul(q4[1], Quat.conjugate(q4[2], s.q), zQuat));
-  if (Mat3.invert(invS, addDiag(Mat3.copy(Sp, Pth), rRot))) {
+  if (Mat3.invert(invS, addDiag(Mat3.copy(Sp, Pth), c, 9))) {
     Mat3.mul(Kp, Pth, invS);
     Mat3.mulVec(v3[2], Kp, v3[0]);
     Quat.normalize(s.q, Quat.mul(s.q, s.q, Quat.exp(q4[0], v3[2])));
     Mat3.sub(B, Pth, Mat3.mul(A, Kp, Pth));
     const G = Mat3.skew(m[11], v3[2]);
     for (let i = 0; i < 9; i++) G[i] *= -0.5;
-    addDiag(G, 1);
+    addDiag(G, c, 13);
     Mat3.mulTransposeRight(Pth, Mat3.mul(A, G, B), G);
     sym3(Pth);
   }
 }
 
-function addDiag(m: Mat3, v: number): Mat3 {
+function addDiag(m: Mat3, c: Float64Array, i: number): Mat3 {
+  const v = c[i];
   m[0] += v; m[4] += v; m[8] += v;
   return m;
 }

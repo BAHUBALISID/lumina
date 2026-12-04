@@ -1,4 +1,4 @@
-import { Vec3 } from '../math/index.js';
+import type { Vec3 } from '../math/index.js';
 
 export type SHProjection = 'equirectangular' | 'hemisphere';
 
@@ -71,9 +71,9 @@ export class SHLightingEstimator {
   readonly height: number;
   readonly coeffs = new Float32Array(27);
   readonly targetCoeffs = new Float32Array(27);
-  readonly dominantDirection: Vec3 = Vec3.create(0, 1, 0);
-  readonly ambientColor: Vec3 = Vec3.create(0.2, 0.2, 0.2);
-  readonly dominantColor: Vec3 = Vec3.create(1, 1, 1);
+  readonly dominantDirection: Vec3 = new Float32Array([0, 1, 0]);
+  readonly ambientColor: Vec3 = new Float32Array([0.2, 0.2, 0.2]);
+  readonly dominantColor: Vec3 = new Float32Array([1, 1, 1]);
 
   private readonly lut: Float32Array;
   private readonly px: number;
@@ -170,7 +170,7 @@ function smoothSH(
   const lenSq = lx * lx + ly * ly + lz * lz;
   if (lenSq > 1e-12) {
     const inv = 1 / Math.sqrt(lenSq), dx = lx * inv, dy = ly * inv, dz = lz * inv;
-    Vec3.set(domDir, dx, dy, dz);
+    domDir[0] = dx; domDir[1] = dy; domDir[2] = dz;
     for (let ch = 0; ch < 3; ch++) domCol[ch] = Math.max(0, (c[9 + ch] * dx + c[3 + ch] * dy + c[6 + ch] * dz) * K1);
   }
 }

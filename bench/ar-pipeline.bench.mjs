@@ -81,11 +81,16 @@ function measureBatch(count) {
   return { elapsedMs, deltaBytes: after - before, sum };
 }
 
-// Warm all optimization tiers cleanly (outer calls + OSR + 12Hz SH + 10Hz plane branches)
+// Warm all optimization tiers cleanly and wait for concurrent JIT to settle
 for (let w = 0; w < 400; w++) runBatch(25);
 for (let i = 0; i < 8000; i++) planeDetector.detect(planeCloud, 256, expectedUp);
-measureBatch(20000);
-measureBatch(10000);
+measureBatch(20_000);
+for (let p = 0; p < 8; p++) {
+  const a = measureBatch(0);
+  const b = measureBatch(5_000);
+  if (b.deltaBytes <= a.deltaBytes + 1024) break;
+}
+measureBatch(10_000);
 
 const base = measureBatch(0);
 const N = 10_000;

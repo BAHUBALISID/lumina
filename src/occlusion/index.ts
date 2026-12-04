@@ -80,23 +80,17 @@ export class OcclusionDepthRefiner {
   private readonly inv2C: number;
 
   constructor(options: OcclusionOptions) {
-    this.width = options.width;
-    this.height = options.height;
-    this.radius = options.radius ?? 4;
-    const sigmaS = options.sigmaSpatial ?? 2.0;
-    const sigmaC = options.sigmaColor ?? 0.06;
-    const n = this.width * this.height;
+    const w = (this.width = options.width), h = (this.height = options.height), r = (this.radius = options.radius ?? 4);
+    const sigmaS = options.sigmaSpatial ?? 2.0, sigmaC = options.sigmaColor ?? 0.06, n = w * h;
 
     this.refinedDepth = new Float32Array(n);
     this.alphaMask = new Float32Array(n);
     this.tmp = new Float32Array(n);
     this.guide = new Float32Array(n * 3);
-    this.sw = new Float32Array(this.radius * 2 + 1);
+    this.sw = new Float32Array(r * 2 + 1);
 
     const inv2S = 1 / (2 * sigmaS * sigmaS);
-    for (let k = -this.radius; k <= this.radius; k++) {
-      this.sw[k + this.radius] = Math.exp(-k * k * inv2S);
-    }
+    for (let k = -r; k <= r; k++) this.sw[k + r] = Math.exp(-k * k * inv2S);
     this.inv2C = 1 / (2 * sigmaC * sigmaC);
   }
 
