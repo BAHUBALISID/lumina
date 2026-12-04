@@ -63,6 +63,7 @@ export class PoseStabilizer {
         0,
         rPos * rPos,
         rRot * rRot,
+        1 / 60,
       ]),
     };
     this.reset();
@@ -76,7 +77,8 @@ export class PoseStabilizer {
   }
 
   predict(dtSec: number, imu?: ImuFrame): void {
-    predictImpl(this.x, dtSec, imu);
+    this.x.cfg[10] = dtSec;
+    predictImpl(this.x, imu);
   }
 
   update(measPos: Vec3, measQuat: Quat, posSigma?: number, rotSigma?: number): void {
@@ -87,7 +89,8 @@ export class PoseStabilizer {
   }
 
   step(measPos: Vec3, measQuat: Quat, dtSec: number, imu?: ImuFrame, posSigma?: number, rotSigma?: number): void {
-    predictImpl(this.x, dtSec, imu);
+    this.x.cfg[10] = dtSec;
+    predictImpl(this.x, imu);
     this.update(measPos, measQuat, posSigma, rotSigma);
   }
 
@@ -104,10 +107,10 @@ export class PoseStabilizer {
   }
 }
 
-function predictImpl(s: PoseCtx, dtSec: number, imu?: ImuFrame): void {
+function predictImpl(s: PoseCtx, imu?: ImuFrame): void {
   const c = s.cfg;
   if (c[7] === 0) return;
-  const dt = dtSec < 1e-4 ? 1e-4 : dtSec > 0.25 ? 0.25 : dtSec;
+  const rawDt = c[10], dt = rawDt < 1e-4 ? 1e-4 : rawDt > 0.25 ? 0.25 : rawDt;
   const m = s.m, v3 = s.v3, q4 = s.q4;
   const Ppp = m[0], Ppv = m[1], Pvv = m[2], Pth = m[3];
 

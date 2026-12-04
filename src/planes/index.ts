@@ -93,7 +93,7 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
   const stride = count > capSample ? Math.floor(count / capSample) : 1;
   const sampled = Math.ceil(count / stride);
   let bestNx = 0, bestNy = 1, bestNz = 0, bestD = 0, bestScore = 0;
-  let cap = c[2], rng = c[6] || 1;
+  let cap = c[2], rng = (c[6] | 0) || 1;
   const p0 = x.v[0], p1 = x.v[1], p2 = x.v[2], e1 = x.v[3], e2 = x.v[4], nTmp = x.v[5];
 
   for (let iter = 0; iter < cap; iter++) {
@@ -109,8 +109,9 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
     const nSq = Vec3.lengthSq(nTmp);
     if (nSq <= 1e-12) continue;
 
-    Vec3.scale(nTmp, nTmp, 1 / Math.sqrt(nSq));
-    const nx = nTmp[0], ny = nTmp[1], nz = nTmp[2], d = -Vec3.dot(nTmp, p0);
+    const inv = 1 / Math.sqrt(nSq);
+    const nx = nTmp[0] * inv, ny = nTmp[1] * inv, nz = nTmp[2] * inv;
+    const d = -(nx * p0[0] + ny * p0[1] + nz * p0[2]);
 
     let score = 0;
     for (let k = 0; k < count; k += stride) {
@@ -147,8 +148,9 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
   for (let i = 0; i < nIn; i++) {
     const o = inliers[i] * 3;
     Vec3.set(p0, pts[o] - cx, pts[o + 1] - cy, pts[o + 2] - cz);
-    Mat3.addOuterProduct(x.cov, p0, p0, invN);
+    Mat3.addOuterProduct(x.cov, p0, p0);
   }
+  Mat3.scale(x.cov, x.cov, invN);
   Jacobi3x3.solve(x.j, x.cov);
   Jacobi3x3.extractEigenvector(res.tangentU, x.j, 0);
   Jacobi3x3.extractEigenvector(res.tangentV, x.j, 1);
@@ -191,7 +193,7 @@ function detectPlane(x: PlaneCtx, res: DetectedPlane, pts: Float32Array, count: 
 function shellsortUV(idx: Int32Array, proj: Float32Array, n: number): void {
   let gap = 1;
   while (gap < n / 3) gap = gap * 3 + 1;
-  for (; gap > 0; gap = (gap - 1) / 3) {
+  for (; gap > 0; gap = ((gap - 1) / 3) | 0) {
     for (let i = gap; i < n; i++) {
       const k = idx[i];
       let j = i;

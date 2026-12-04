@@ -76,14 +76,15 @@ export class SHLightingEstimator {
   readonly dominantColor: Vec3 = Vec3.create(1, 1, 1);
 
   private readonly lut: Float32Array;
-  private readonly g: Float64Array; // [pxCount, intervalMs, tau, lastMs, ready]
+  private readonly px: number;
+  private readonly g: Float64Array; // [intervalMs, tau, lastMs, ready, dtSec]
 
   constructor(options: LightingEstimatorOptions = {}) {
     this.width = options.width ?? 32;
     this.height = options.height ?? 32;
-    const px = this.width * this.height;
+    const px = (this.px = this.width * this.height);
     const hz = options.sampleHz ?? 12;
-    this.g = new Float64Array([px, hz > 0 ? 1000 / hz : 0, options.smoothingTau ?? 0.15, -1e9, 0]);
+    this.g = new Float64Array([hz > 0 ? 1000 / hz : 0, options.smoothingTau ?? 0.15, -1e9, 0, 1 / 60]);
     this.lut = new Float32Array(px * 9);
     buildLut(this.lut, this.width, this.height, options.projection ?? 'hemisphere', options.fovYRad ?? Math.PI / 3);
   }
@@ -91,12 +92,13 @@ export class SHLightingEstimator {
   update(rgba: Uint8ClampedArray | Uint8Array, nowMs = 0, dtSec = 1 / 60): boolean {
     const g = this.g;
     let sampled = false;
-    if (g[4] === 0 || nowMs - g[3] >= g[1]) {
-      extractSH(this.lut, this.targetCoeffs, rgba, g[0]);
-      g[3] = nowMs;
+    if (g[3] === 0 || nowMs - g[2] >= g[0]) {
+      extractSH(this.lut, this.targetCoeffs, rgba, this.px);
+      g[2] = nowMs;
       sampled = true;
     }
-    smoothSH(this.coeffs, this.targetCoeffs, this.ambientColor, this.dominantDirection, this.dominantColor, g, dtSec);
+    g[4] = dtSec;
+    smoothSH(this.coeffs, this.targetCoeffs, this.ambientColor, this.dominantDirection, this.dominantColor, g);
     return sampled;
   }
 
@@ -157,10 +159,10 @@ function extractSH(lut: Float32Array, tgt: Float32Array, rgba: Uint8ClampedArray
 }
 
 function smoothSH(
-  c: Float32Array, tgt: Float32Array, amb: Vec3, domDir: Vec3, domCol: Vec3, g: Float64Array, dtSec: number,
+  c: Float32Array, tgt: Float32Array, amb: Vec3, domDir: Vec3, domCol: Vec3, g: Float64Array,
 ): void {
-  const tau = g[2], alpha = g[4] === 0 || tau <= 1e-4 ? 1 : 1 - Math.exp(-Math.max(0, dtSec) / tau);
-  g[4] = 1;
+  const tau = g[1], dt = g[4], alpha = g[3] === 0 || tau <= 1e-4 ? 1 : 1 - Math.exp((dt > 0 ? -dt : 0) / tau);
+  g[3] = 1;
   for (let i = 0; i < 27; i++) c[i] += alpha * (tgt[i] - c[i]);
   amb[0] = Math.max(0, c[0] * K0); amb[1] = Math.max(0, c[1] * K0); amb[2] = Math.max(0, c[2] * K0);
 

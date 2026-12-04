@@ -61,11 +61,12 @@ function getNewSpaceUsed() {
   return process.memoryUsage().heapUsed;
 }
 
+let clockMs = 0;
+
 function runBatch(count) {
-  let t = 0;
   for (let i = 0; i < count; i++) {
-    t += 17;
-    fullArCpuFrame(i, t);
+    clockMs += 17;
+    fullArCpuFrame(i, clockMs);
   }
   return ekf.position[0] + sh.ambientColor[0] + planeDetector.result.offset;
 }
@@ -80,10 +81,11 @@ function measureBatch(count) {
   return { elapsedMs, deltaBytes: after - before, sum };
 }
 
-// Warm all optimization tiers cleanly including 10Hz plane solver branch
-for (let i = 0; i < 3000; i++) planeDetector.detect(planeCloud, 256, expectedUp);
-measureBatch(15000);
-measureBatch(5000);
+// Warm all optimization tiers cleanly including 12Hz SH extraction & 10Hz plane solver branches
+runBatch(1);
+for (let i = 0; i < 8000; i++) planeDetector.detect(planeCloud, 256, expectedUp);
+measureBatch(20000);
+measureBatch(10000);
 
 const base = measureBatch(0);
 const N = 10_000;

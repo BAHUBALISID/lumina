@@ -30,17 +30,18 @@ const O_J1 = 6;
 const O_JTE = 12;
 const O_D6 = 18;
 const O_CAM = 24; // [fx, fy, cx, cy, huber, costOut, bestErr, c0x, c0y, c0z, scale]
-const O_SK = 35; // 3 floats
-const O_A6 = 38;
-const O_JTJ = 74;
-const O_DW = 110;
-const O_RX = 116;
-const O_RY = 128;
-const O_C1 = 140;
-const O_EIG = 152;
-const O_G = 164;
-const O_V = 308;
-const O_AL = 452;
+const O_W = 35;
+const O_SK = 36; // 3 floats
+const O_A6 = 39;
+const O_JTJ = 75;
+const O_DW = 111;
+const O_RX = 117;
+const O_RY = 129;
+const O_C1 = 141;
+const O_EIG = 153;
+const O_G = 165;
+const O_V = 309;
+const O_AL = 453;
 
 interface PnPCtx {
   readonly j3: Jacobi3x3Workspace;
@@ -141,8 +142,9 @@ function solvePnP(
   for (let i = 0; i < n; i++) {
     const o3 = i * 3;
     Vec3.set(omg, p3[o3] - c0x, p3[o3 + 1] - c0y, p3[o3 + 2] - c0z);
-    Mat3.addOuterProduct(cov, omg, omg, invN);
+    Mat3.addOuterProduct(cov, omg, omg);
   }
+  Mat3.scale(cov, cov, invN);
 
   Jacobi3x3.solve(s.j3, cov);
   const l0 = s.j3.eigenvalues[0], l2 = s.j3.eigenvalues[2], minL = Math.max(l0, 1) * 1e-4;
@@ -177,6 +179,7 @@ function solvePnP(
   } else {
     zeroRange(f, O_G, O_G + 144);
     zeroRange(f, O_RX, O_RX + 24);
+    f[O_W] = 1;
     for (let i = 0; i < n; i++) {
       const ao = O_AL + (i << 2), no = s.nxy + (i << 1);
       const u = f[no], v = f[no + 1];
@@ -185,7 +188,7 @@ function solvePnP(
         f[O_RX + j3] = f[O_RY + j3 + 1] = a;
         f[O_RX + j3 + 2] = -a * u; f[O_RY + j3 + 2] = -a * v;
       }
-      addGram(f, O_G, O_RX, O_RY, 12, 1);
+      addGram(f, O_G, O_RX, O_RY, 12);
     }
     const m0 = solveMinEig(f, 12, 35);
     for (let r = 0; r < 12; r++) f[O_C1 + r] = f[O_V + r * 12 + m0];
@@ -321,6 +324,7 @@ function tryPlanar(s: PnPCtx, pw: Float32Array, n: number): boolean {
   const B = s.m[0], candR = s.m[1], candT = s.v[0], cw = s.v[2], tmp = s.v[3];
   zeroRange(f, O_G, O_G + 81);
   zeroRange(f, O_RX, O_RX + 24);
+  f[O_W] = 1;
   for (let i = 0; i < n; i++) {
     const o3 = i * 3, no = s.nxy + (i << 1);
     const dx = pw[o3] - c0x, dy = pw[o3 + 1] - c0y, dz = pw[o3 + 2] - c0z;
@@ -329,7 +333,7 @@ function tryPlanar(s: PnPCtx, pw: Float32Array, n: number): boolean {
     f[O_RX] = f[O_RY + 3] = -u; f[O_RX + 1] = f[O_RY + 4] = -v; f[O_RX + 2] = f[O_RY + 5] = -1;
     f[O_RX + 6] = nx * u; f[O_RX + 7] = nx * v; f[O_RX + 8] = nx;
     f[O_RY + 6] = ny * u; f[O_RY + 7] = ny * v; f[O_RY + 8] = ny;
-    addGram(f, O_G, O_RX, O_RY, 9, 1);
+    addGram(f, O_G, O_RX, O_RY, 9);
   }
   const r = O_V + solveMinEig(f, 9, 32);
   for (let k = 0; k < 3; k++) {
@@ -407,15 +411,17 @@ function evalCost(s: PnPCtx, R: Mat3, t: Vec3, p3: Float32Array, p2: Float32Arra
     const w = r <= delta ? 1 : delta / r;
     f[O_J0] = -fx * x * y; f[O_J0 + 1] = fx * (1 + x * x); f[O_J0 + 2] = -fx * y; f[O_J0 + 3] = fx * invZ; f[O_J0 + 4] = 0; f[O_J0 + 5] = -fx * x * invZ;
     f[O_J1] = -fy * (1 + y * y); f[O_J1 + 1] = fy * x * y; f[O_J1 + 2] = fy * x; f[O_J1 + 3] = 0; f[O_J1 + 4] = fy * invZ; f[O_J1 + 5] = -fy * y * invZ;
+    f[O_W] = w;
     for (let a = 0; a < 6; a++) f[O_JTE + a] -= w * (f[O_J0 + a] * ex + f[O_J1 + a] * ey);
-    addGram(f, O_JTJ, O_J0, O_J1, 6, w);
+    addGram(f, O_JTJ, O_J0, O_J1, 6);
   }
   if (mode === 2) symSq(f, O_JTJ, 6);
   f[O_CAM + 5] = mode === 0 ? Math.sqrt(total / n) : total;
   return true;
 }
 
-function addGram(f: Float64Array, g: number, rx: number, ry: number, dim: number, w: number): void {
+function addGram(f: Float64Array, g: number, rx: number, ry: number, dim: number): void {
+  const w = f[O_W];
   for (let a = 0; a < dim; a++) {
     const a0 = f[rx + a] * w, a1 = f[ry + a] * w, ao = g + a * dim;
     for (let b = a; b < dim; b++) f[ao + b] += a0 * f[rx + b] + a1 * f[ry + b];
