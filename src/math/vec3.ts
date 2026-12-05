@@ -106,12 +106,10 @@ export const Vec3 = {
 
   /** Normalize `a` into `out`; writes zero vector if norm is near zero. */
   normalize(out: Vec3, a: Vec3): Vec3 {
-    const lenSq = Vec3.lengthSq(a);
+    const x = a[0], y = a[1], z = a[2], lenSq = x * x + y * y + z * z;
     if (lenSq <= 1e-24) return Vec3.zero(out);
     const inv = 1 / Math.sqrt(lenSq);
-    out[0] = a[0] * inv;
-    out[1] = a[1] * inv;
-    out[2] = a[2] * inv;
+    out[0] = x * inv; out[1] = y * inv; out[2] = z * inv;
     return out;
   },
 

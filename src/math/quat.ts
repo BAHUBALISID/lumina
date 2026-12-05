@@ -59,13 +59,10 @@ export const Quat = {
   },
 
   normalize(out: Quat, q: Quat): Quat {
-    const lenSq = Quat.lengthSq(q);
+    const x = q[0], y = q[1], z = q[2], w = q[3], lenSq = x * x + y * y + z * z + w * w;
     if (lenSq <= 1e-24) return Quat.identity(out);
     const inv = 1 / Math.sqrt(lenSq);
-    out[0] = q[0] * inv;
-    out[1] = q[1] * inv;
-    out[2] = q[2] * inv;
-    out[3] = q[3] * inv;
+    out[0] = x * inv; out[1] = y * inv; out[2] = z * inv; out[3] = w * inv;
     return out;
   },
 
