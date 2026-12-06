@@ -8,6 +8,26 @@ export interface PoseStabilizerOptions {
   measurementNoiseRot?: number;
   velocityDamping?: number;
   resetJumpDistance?: number;
+  /** Initial dropped frames held at full opacity while coasting (default: `3`). */
+  coastGraceFrames?: number;
+  /** Maximum coast hold duration in seconds before fade starts (default: `0.12`). */
+  coastDurationSec?: number;
+  /** Smooth fade-out duration from alpha 1 to 0 after coast hold (default: `0.18`). */
+  fadeOutDurationSec?: number;
+}
+
+export interface PoseVisibilityState {
+  visible: boolean;
+  coasting: boolean;
+  readonly alpha: number;
+  missedFrames: number;
+}
+
+export interface ScalarStabilizerOptions {
+  minCutoff?: number;
+  beta?: number;
+  dCutoff?: number;
+  initialValue?: number;
 }
 
 export interface ImuFrame {
@@ -34,6 +54,7 @@ export class PoseStabilizer {
   readonly position: Vec3 = Vec3.create();
   readonly velocity: Vec3 = Vec3.create();
   readonly orientation: Quat = Quat.create();
+  readonly visibilityState: PoseVisibilityState;
   private readonly x: PoseCtx;
 
   constructor(options: PoseStabilizerOptions = {}) {
@@ -44,30 +65,35 @@ export class PoseStabilizer {
     for (let i = 0; i < 12; i++) m.push(Mat3.create());
     const v3: Vec3[] = [Vec3.create(), Vec3.create(), Vec3.create()];
     const q4: Quat[] = [Quat.create(), Quat.create(), Quat.create()];
+    const cfg = new Float64Array([
+      options.processNoisePos ?? 1e-4,
+      options.processNoiseVel ?? 0.04,
+      options.processNoiseRot ?? 2e-3,
+      rPos * rPos,
+      rRot * rRot,
+      options.velocityDamping ?? 3.0,
+      jump * jump,
+      0,
+      rPos * rPos,
+      rRot * rRot,
+      1 / 60,
+      0,
+      0.25,
+      1,
+      options.coastGraceFrames ?? 3,
+      options.coastDurationSec ?? 0.12,
+      options.fadeOutDurationSec ?? 0.18,
+      0, // 17: visibility alpha
+      0, // 18: coast elapsed sec
+      0, // 19: fade elapsed sec
+    ]);
 
-    this.x = {
-      p: this.position,
-      v: this.velocity,
-      q: this.orientation,
-      m,
-      v3,
-      q4,
-      cfg: new Float64Array([
-        options.processNoisePos ?? 1e-4,
-        options.processNoiseVel ?? 0.04,
-        options.processNoiseRot ?? 2e-3,
-        rPos * rPos,
-        rRot * rRot,
-        options.velocityDamping ?? 3.0,
-        jump * jump,
-        0,
-        rPos * rPos,
-        rRot * rRot,
-        1 / 60,
-        0,
-        0.25,
-        1,
-      ]),
+    this.x = { p: this.position, v: this.velocity, q: this.orientation, m, v3, q4, cfg };
+    this.visibilityState = {
+      visible: false,
+      coasting: false,
+      get alpha() { return cfg[17]; },
+      missedFrames: 0,
     };
     this.reset();
   }
@@ -77,6 +103,12 @@ export class PoseStabilizer {
     Vec3.zero(x.p); Vec3.zero(x.v); Quat.identity(x.q);
     Mat3.identity(x.m[0]); Mat3.zero(x.m[1]); Mat3.identity(x.m[2]); Mat3.identity(x.m[3]);
     x.cfg[7] = 0;
+    x.cfg[17] = 0;
+    x.cfg[18] = 0;
+    x.cfg[19] = 0;
+    this.visibilityState.visible = false;
+    this.visibilityState.coasting = false;
+    this.visibilityState.missedFrames = 0;
   }
 
   predict(dtSec: number, imu?: ImuFrame): void {
@@ -95,6 +127,68 @@ export class PoseStabilizer {
     this.x.cfg[10] = dtSec;
     predictImpl(this.x, imu);
     this.update(measPos, measQuat, posSigma, rotSigma);
+  }
+
+  /**
+   * Stabilize pose while surviving transient tracking dropouts (`detected = false`) by coasting
+   * forward via `predict(dt)` and smoothly fading `alpha: 1 -> 0` before hiding (`0` allocations).
+   */
+  stepWithVisibility(
+    detected: boolean,
+    measPos: Vec3,
+    measQuat: Quat,
+    dtSec: number,
+    imu?: ImuFrame,
+    posSigma?: number,
+    rotSigma?: number,
+  ): PoseVisibilityState {
+    const c = this.x.cfg;
+    const vis = this.visibilityState;
+    if (detected) {
+      vis.missedFrames = 0;
+      vis.visible = true;
+      vis.coasting = false;
+      c[17] = 1;
+      c[18] = 0;
+      c[19] = 0;
+      this.step(measPos, measQuat, dtSec, imu, posSigma, rotSigma);
+      return vis;
+    }
+
+    vis.missedFrames++;
+    if (c[7] === 0) {
+      c[17] = 0;
+      vis.visible = false;
+      vis.coasting = false;
+      return vis;
+    }
+
+    this.predict(dtSec, imu);
+    const dt = dtSec < 1e-4 ? 1e-4 : dtSec > 0.25 ? 0.25 : dtSec;
+    c[18] += dt;
+    if (vis.missedFrames <= c[14] && c[18] <= c[15]) {
+      c[17] = 1;
+      vis.visible = true;
+      vis.coasting = true;
+      return vis;
+    }
+
+    const fadeDur = c[16];
+    if (fadeDur <= 1e-5) {
+      this.reset();
+      return vis;
+    }
+    c[19] += dt;
+    const u = c[19] / fadeDur;
+    if (u >= 1) {
+      this.reset();
+      return vis;
+    }
+    const s = 1 - u;
+    c[17] = s * s * (3 - 2 * s);
+    vis.visible = true;
+    vis.coasting = true;
+    return vis;
   }
 
   writeMatrix(outMat4: Mat4): Mat4 {
@@ -202,4 +296,70 @@ function sym3(m: Mat3): void {
   m[1] = m[3] = 0.5 * (m[1] + m[3]);
   m[2] = m[6] = 0.5 * (m[2] + m[6]);
   m[5] = m[7] = 0.5 * (m[5] + m[7]);
+}
+
+const TWO_PI_Scalar = Math.PI * 2;
+
+/**
+ * Zero-allocation 1-Euro adaptive low-pass filter for stabilizing scalar ring scales,
+ * wrist radii, or slider offsets without zoom lag.
+ */
+export class ScalarStabilizer {
+  private readonly s: Float64Array; // [minCutoff, beta, dCutoff, xPrev, dxPrev, init, rawIn, dtIn]
+
+  constructor(options: ScalarStabilizerOptions = {}) {
+    const hasInit = options.initialValue !== undefined;
+    const v0 = options.initialValue ?? 0;
+    this.s = new Float64Array([
+      options.minCutoff ?? 1.0,
+      options.beta ?? 0.05,
+      options.dCutoff ?? 1.0,
+      v0,
+      0,
+      hasInit ? 1 : 0,
+      v0,
+      1 / 60,
+    ]);
+  }
+
+  get value(): number {
+    return this.s[3];
+  }
+
+  reset(initialValue?: number): void {
+    const s = this.s;
+    const has = initialValue !== undefined;
+    const v = initialValue ?? 0;
+    s[3] = v;
+    s[4] = 0;
+    s[5] = has ? 1 : 0;
+    s[6] = v;
+  }
+
+  filter(rawValue: number, dtSec?: number): number {
+    const s = this.s;
+    s[6] = rawValue;
+    s[7] = dtSec !== undefined ? dtSec : 1 / 60;
+    stepOneEuro(s);
+    return s[3];
+  }
+}
+
+function stepOneEuro(s: Float64Array): void {
+  const rawValue = s[6];
+  if (s[5] === 0) {
+    s[3] = rawValue;
+    s[4] = 0;
+    s[5] = 1;
+    return;
+  }
+  const dtIn = s[7];
+  const dt = dtIn < 1e-4 ? 1e-4 : dtIn > 0.25 ? 0.25 : dtIn;
+  const dx = (rawValue - s[3]) / dt;
+  const ad = 1 / (1 + 1 / (TWO_PI_Scalar * s[2] * dt));
+  const edx = s[4] + ad * (dx - s[4]);
+  const cutoff = s[0] + s[1] * (edx < 0 ? -edx : edx);
+  const a = 1 / (1 + 1 / (TWO_PI_Scalar * cutoff * dt));
+  s[3] = s[3] + a * (rawValue - s[3]);
+  s[4] = edx;
 }

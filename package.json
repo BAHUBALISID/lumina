@@ -42,6 +42,16 @@
       "types": "./dist/occlusion/index.d.ts",
       "import": "./dist/occlusion/index.js",
       "require": "./dist/occlusion/index.cjs"
+    },
+    "./camera": {
+      "types": "./dist/camera/index.d.ts",
+      "import": "./dist/camera/index.js",
+      "require": "./dist/camera/index.cjs"
+    },
+    "./anchors": {
+      "types": "./dist/anchors/index.d.ts",
+      "import": "./dist/anchors/index.js",
+      "require": "./dist/anchors/index.cjs"
     }
   },
   "files": [

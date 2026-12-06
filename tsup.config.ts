@@ -6,7 +6,7 @@ const entries: Record<string, string> = {
   'math/index': 'src/math/index.ts',
 };
 
-const optionalModules = ['lighting', 'pose', 'planes', 'pnp', 'occlusion'] as const;
+const optionalModules = ['lighting', 'pose', 'planes', 'pnp', 'occlusion', 'camera', 'anchors'] as const;
 for (const mod of optionalModules) {
   const entry = `src/${mod}/index.ts`;
   if (existsSync(entry)) {
@@ -25,8 +25,8 @@ const crossEntryExternalPlugin: EsbuildPlugin = {
       if (importer.endsWith('/src/index.ts') && args.path.startsWith('./')) {
         return { path: args.path.replace(/\.js$/, ext), external: true };
       }
-      if (args.path === '../math/index.js' && importer.includes('/src/')) {
-        return { path: `../math/index${ext}`, external: true };
+      if (args.path.startsWith('../') && importer.includes('/src/')) {
+        return { path: args.path.replace(/\.js$/, ext), external: true };
       }
       return undefined;
     });

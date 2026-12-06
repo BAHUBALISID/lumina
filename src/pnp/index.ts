@@ -22,6 +22,8 @@ export interface PnPResult {
   readonly worldToCamera: Mat4;
   readonly cameraToWorld: Mat4;
   readonly reprojectionRmsePx: number;
+  /** Single-element `Float64Array` view of `reprojectionRmsePx` for zero-alloc cross-module reads. */
+  readonly metrics: Float64Array;
   iterations: number;
 }
 
@@ -90,6 +92,7 @@ export class PnPSolver {
       worldToCamera: Mat4.create(),
       cameraToWorld: Mat4.create(),
       get reprojectionRmsePx() { return f[O_RMSE]; },
+      metrics: f.subarray(O_RMSE, O_RMSE + 1),
       iterations: 0,
     };
   }

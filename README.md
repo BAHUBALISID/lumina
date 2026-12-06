@@ -7,11 +7,13 @@ Ultra-lightweight, zero-dependency, zero-allocation TypeScript engine for WebAR,
 | Subpath | Module | Role |
 | --- | --- | --- |
 | `lumina/math` | Math Kernel | Zero-alloc `Vec3`, `Mat3`, `Mat4`, `Quat`, `Jacobi3x3` |
-| `lumina/lighting` | Spherical Harmonics | 32×32 LUT L2 SH probe + EMA smoothing + GLSL ES 3.00 irradiance & contact shadow |
-| `lumina/pose` | 6-DoF Stabilizer | SE(3) Error-State EKF (`exp`/`log` manifold) fusing WebXR/PnP + IMU |
+| `lumina/lighting` | Spherical Harmonics | 32×32 LUT L2 SH probe + Equirectangular PBR envMap + GLSL irradiance & contact shadow |
+| `lumina/pose` | 6-DoF Stabilizer | SE(3) ES-EKF + 1-Euro `ScalarStabilizer` + tracking-loss coasting |
 | `lumina/planes` | Plane Solver | Early-exit adaptive RANSAC + Jacobi 3×3 eigensolver + Monotone Chain convex hull |
 | `lumina/pnp` | EPnP + LM | Compact EPnP (`N=1`) + planar DLT + Horn alignment + bounded SE(3) Levenberg-Marquardt |
-| `lumina/occlusion` | Depth Occlusion | 2-pass separable GLSL ES 3.00 Joint Bilateral upsampling + anti-aliased alpha mask |
+| `lumina/occlusion` | Depth & RGB Occlusion | 2-pass Joint Bilateral depth/mask refiner + anatomical body occluders + Fresnel GLSL |
+| `lumina/camera` | Camera & Coords | `object-fit: cover` normalized-to-viewport projection + mirror-safe OpenCV↔Three.js matrices |
+| `lumina/anchors` | Body & Jewellery | Hand Ring (`MCP->PIP`), Elliptical Wrist/Bangle, and 6-DoF Head/Earring/Necklace solvers |
 
 ---
 
@@ -90,6 +92,33 @@ const { horizontal, vertical } = createSeparableOcclusionUniforms(640, 480);
 const passH = new THREE.RawShaderMaterial({ vertexShader: OCCLUSION_VERTEX_GLSL, fragmentShader: JOINT_BILATERAL_PASS_GLSL, uniforms: { ... } });
 const passV = new THREE.RawShaderMaterial({ vertexShader: OCCLUSION_VERTEX_GLSL, fragmentShader: JOINT_BILATERAL_PASS_GLSL, uniforms: { ... } });
 const maskMat = new THREE.RawShaderMaterial({ vertexShader: OCCLUSION_VERTEX_GLSL, fragmentShader: OCCLUSION_MASK_GLSL, transparent: true });
+```
+
+### Module 6: `lumina/camera` (Cover-Crop Projection + OpenCV ↔ Three.js)
+```ts
+import { createCoverCropState, openCvPoseToThreeMat4, updateCoverCropState } from 'lumina/camera';
+
+const camState = createCoverCropState();
+updateCoverCropState(camState, 1280, 720, 390, 844, 55, true); // mobile portrait selfie cover-crop
+
+function syncAnchor(cvRot: Float32Array, cvTrans: Float32Array, targetObj: { matrix: { fromArray(a: Float32Array): unknown } }) {
+  const mat4 = new Float32Array(16); // reuse persistent buffer in frame loops
+  openCvPoseToThreeMat4(mat4, cvRot, cvTrans, camState.mirrored);
+  targetObj.matrix.fromArray(mat4);
+}
+```
+
+### Module 7: `lumina/anchors` (Ring, Wrist & Head Jewellery)
+```ts
+import { createRingPoseResult, solveHeadJewelleryPoses, solveRingPose, solveWristPose } from 'lumina/anchors';
+
+const ringOut = createRingPoseResult();
+function updateRing(lm21: Float32Array, world21: Float32Array, hand: 'left' | 'right', mesh: any) {
+  solveRingPose(lm21, world21, 'ring', hand, camState, { placementOffset: 0.32 }, ringOut);
+  if (!ringOut.valid) return;
+  mesh.matrixAutoUpdate = false;
+  mesh.matrix.fromArray(ringOut.threeMatrix);
+}
 ```
 
 ## Scripts

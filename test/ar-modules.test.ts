@@ -5,22 +5,54 @@ import {
   Vec3,
 } from '../src/math/index.js';
 import {
+  applyEquirectEnvToThreeTexture,
   applySHToThreeCoefficients,
   downsampleRgba,
   SH_IRRADIANCE_GLSL,
   SH_SHADOW_CATCHER_FRAG_GLSL,
+  SH_TINTED_SHADOW_CATCHER_FRAG_GLSL,
   SHLightingEstimator,
+  SpecularEnvMapEstimator,
+  updateContactShadowUniforms,
 } from '../src/lighting/index.js';
-import { PoseStabilizer } from '../src/pose/index.js';
+import { PoseStabilizer, ScalarStabilizer } from '../src/pose/index.js';
 import { PlaneDetector } from '../src/planes/index.js';
 import { PnPSolver } from '../src/pnp/index.js';
 import {
+  computeHeadNeckOccluders,
+  computeSegmentOccluderTransform,
+  createHeadNeckOccluderState,
+  createOccluderTransform,
   createSeparableOcclusionUniforms,
+  createTaperedCapsuleBuffers,
   JOINT_BILATERAL_PASS_GLSL,
+  OCCLUDER_DEPTH_MATERIAL_RECIPE,
+  OCCLUDER_SOFT_EDGE_GLSL,
+  OCCLUDER_SOFT_EDGE_MATERIAL_RECIPE,
+  OCCLUDER_SOFT_EDGE_VERTEX_GLSL,
   OCCLUSION_MASK_GLSL,
   OCCLUSION_VERTEX_GLSL,
   OcclusionDepthRefiner,
+  updateTaperedCapsuleBuffers,
 } from '../src/occlusion/index.js';
+import {
+  createCoverCropState,
+  estimateIntrinsicsFromFov,
+  mapNormalizedToViewport,
+  openCvPoseToThreeMat4,
+  unprojectViewportToRay,
+  updateCoverCropState,
+} from '../src/camera/index.js';
+import {
+  CANONICAL_FACE_ANCHOR_INDICES,
+  CANONICAL_FACE_ANCHOR_POINTS_3D,
+  createHeadJewelleryResult,
+  createRingPoseResult,
+  createWristPoseResult,
+  solveHeadJewelleryPoses,
+  solveRingPose,
+  solveWristPose,
+} from '../src/anchors/index.js';
 
 function createRng(seed: number): () => number {
   let s = seed >>> 0;
@@ -385,5 +417,244 @@ describe('Module 5: lumina/occlusion (Separable Joint Bilateral + Occlusion Alph
     expect(OCCLUSION_VERTEX_GLSL).toContain('#version 300 es');
     expect(JOINT_BILATERAL_PASS_GLSL).toContain('uInvTwoSigmaC2');
     expect(OCCLUSION_MASK_GLSL).toContain('smoothstep');
+
+    // Blurry + noisy ML segmentation mask across hand silhouette
+    const coarseMask = new Float32Array(n);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dist = Math.max(0, 14 - x, x - 30, 8 - y, y - 28);
+        coarseMask[y * w + x] = dist === 0 ? 1.0 : Math.exp(-dist * 1.2);
+      }
+    }
+    const refMask = refiner.refineMask(rgba, coarseMask);
+    expect(refMask[18 * w + 22]).toBeGreaterThan(0.95);
+    expect(refMask[18 * w + 10]).toBeLessThan(0.05);
+    expect(refMask[18 * w + 14] - refMask[18 * w + 13]).toBeGreaterThan(0.7);
+
+    const segOcc = computeSegmentOccluderTransform(
+      Vec3.create(0, -0.02, 0.4),
+      Vec3.create(0, -0.06, 0.4),
+      0.011,
+      0.009,
+      createOccluderTransform(),
+    );
+    expect(segOcc.length).toBeCloseTo(0.04, 5);
+    const capBuf = createTaperedCapsuleBuffers(12, 3);
+    updateTaperedCapsuleBuffers(capBuf, 0.009, 0.011, 0.04);
+    expect(capBuf.positions.length).toBeGreaterThan(100);
+    expect(Number.isFinite(capBuf.normals[0])).toBe(true);
+    expect(OCCLUDER_DEPTH_MATERIAL_RECIPE.colorWrite).toBe(false);
+    expect(OCCLUDER_SOFT_EDGE_MATERIAL_RECIPE.transparent).toBe(true);
+    expect(OCCLUDER_SOFT_EDGE_VERTEX_GLSL).toContain('vNormalView');
+    expect(OCCLUDER_SOFT_EDGE_GLSL).toContain('smoothstep');
+
+    const hn = computeHeadNeckOccluders(Mat3.create(), Vec3.create(0, 0, 0.5), createHeadNeckOccluderState(), true);
+    expect(hn.headCenter[2]).toBeGreaterThan(0.55);
+    expect(hn.neckCenter[1]).toBeGreaterThan(0.12);
+  });
+});
+
+describe('Upgrades: SpecularEnvMapEstimator, ScalarStabilizer & Pose coasting', () => {
+  it('synthesizes equirectangular specular studio reflection map matching dominant direction', () => {
+    const buf = new Uint8ClampedArray(32 * 32 * 4);
+    for (let i = 0; i < 32 * 32; i++) {
+      const o = i << 2;
+      buf[o] = 150; buf[o + 1] = 120; buf[o + 2] = 95; buf[o + 3] = 255;
+    }
+    const sh = new SHLightingEstimator({ width: 32, height: 32, smoothingTau: 0 });
+    sh.update(buf, 0, 1 / 60);
+    const gtDom = Vec3.normalize(Vec3.create(), Vec3.create(0.45, 0.8, 0.39));
+    Vec3.copy(sh.dominantDirection, gtDom);
+    Vec3.set(sh.dominantColor, 1.0, 0.92, 0.8);
+
+    const env = new SpecularEnvMapEstimator({ width: 64, height: 32, smoothingTau: 0 });
+    expect(env.updateEquirectEnvRgba(buf, sh.dominantDirection, sh.ambientColor, sh.dominantColor, 0, 1 / 60)).toBe(true);
+
+    // Find brightest HDR specular texel and check alignment against gtDom
+    let bestI = 0, bestLum = -1;
+    for (let i = 0; i < 64 * 32; i++) {
+      const o = i << 2;
+      const lum = env.floatRgba[o] + env.floatRgba[o + 1] + env.floatRgba[o + 2];
+      if (lum > bestLum) { bestLum = lum; bestI = i; }
+    }
+    const px = bestI % 64, py = Math.floor(bestI / 64);
+    const phi = ((px + 0.5) / 64 - 0.5) * 2 * Math.PI;
+    const th = ((py + 0.5) / 32) * Math.PI;
+    const peakDir = Vec3.create(Math.sin(th) * Math.cos(phi), Math.cos(th), Math.sin(th) * Math.sin(phi));
+    expect(Vec3.dot(peakDir, gtDom)).toBeGreaterThan(0.95);
+    expect(env.rgba[(bestI << 2) + 3]).toBe(255);
+
+    const tex = { image: { data: new Uint8ClampedArray(64 * 32 * 4), width: 0, height: 0 }, needsUpdate: false };
+    applyEquirectEnvToThreeTexture(tex, env);
+    expect(tex.needsUpdate).toBe(true);
+    expect(tex.image.data[bestI << 2]).toBe(env.rgba[bestI << 2]);
+
+    const uniforms = { uLightDir: { value: Vec3.create() }, uShadowColor: { value: Vec3.create() }, uOpacity: { value: 0 } };
+    updateContactShadowUniforms(uniforms, sh);
+    expect(Vec3.distance(uniforms.uLightDir.value, sh.dominantDirection)).toBeLessThan(1e-6);
+    expect(uniforms.uOpacity.value).toBeGreaterThan(0.2);
+    expect(SH_TINTED_SHADOW_CATCHER_FRAG_GLSL).toContain('uShadowColor');
+  });
+
+  it('stabilizes noisy scalar zoom via ScalarStabilizer and gracefully coasts + fades PoseStabilizer drops', () => {
+    const rng = createRng(99);
+    const filter = new ScalarStabilizer({ minCutoff: 1.0, beta: 0.25 });
+    let rawErrSq = 0, filErrSq = 0;
+    for (let i = 0; i < 120; i++) {
+      const noisy = 1.0 + (rng() + rng() - 1) * 0.05;
+      const est = filter.filter(noisy, 1 / 60);
+      if (i >= 40) { rawErrSq += (noisy - 1.0) ** 2; filErrSq += (est - 1.0) ** 2; }
+    }
+    expect(Math.sqrt(filErrSq)).toBeLessThan(Math.sqrt(rawErrSq) * 0.45);
+    // Rapid scale zoom (1.0 -> 2.5) adapts cutoff upward and settles fast
+    for (let i = 0; i < 20; i++) filter.filter(2.5, 1 / 60);
+    expect(Math.abs(filter.value - 2.5)).toBeLessThan(2e-2);
+
+    const ekf = new PoseStabilizer({ coastGraceFrames: 3, coastDurationSec: 0.12, fadeOutDurationSec: 0.15 });
+    const p = Vec3.create(0.1, 0.2, 0.5);
+    const q = Quat.create();
+    for (let i = 0; i < 5; i++) {
+      p[0] += 0.005;
+      const st = ekf.stepWithVisibility(true, p, q, 1 / 60);
+      expect(st.visible).toBe(true);
+      expect(st.alpha).toBe(1);
+    }
+    // 3-frame drop holds visibility and coasts velocity smoothly forward
+    const xBeforeDrop = ekf.position[0];
+    for (let i = 0; i < 3; i++) {
+      const st = ekf.stepWithVisibility(false, p, q, 1 / 60);
+      expect(st.visible).toBe(true);
+      expect(st.coasting).toBe(true);
+      expect(st.alpha).toBe(1);
+    }
+    expect(ekf.position[0]).toBeGreaterThan(xBeforeDrop);
+    // Extended drop smoothly fades alpha -> 0 and hides
+    let sawFade = false;
+    for (let i = 0; i < 25; i++) {
+      const st = ekf.stepWithVisibility(false, p, q, 1 / 60);
+      if (st.alpha > 0 && st.alpha < 1) sawFade = true;
+    }
+    expect(sawFade).toBe(true);
+    expect(ekf.visibilityState.visible).toBe(false);
+    expect(ekf.visibilityState.alpha).toBe(0);
+  });
+});
+
+describe('Modules 6 & 7: lumina/camera & lumina/anchors (Cover-Crop, Ring, Wrist, Head)', () => {
+  it('maps 1280x720 portrait object-fit:cover coordinates & converts OpenCV->Three det=+1', () => {
+    const cam = createCoverCropState();
+    updateCoverCropState(cam, 1280, 720, 390, 844, 55, false);
+    expect(cam.visibleH).toBeCloseTo(1, 5);
+    expect(cam.visibleW).toBeLessThan(0.27);
+    expect(cam.intrinsics.cx).toBeCloseTo(195, 4);
+    expect(cam.intrinsics.cy).toBeCloseTo(422, 4);
+
+    const outPx = new Float32Array(4);
+    const normPts = new Float32Array([0.5, 0.5, 0, 0.5 + cam.visibleW * 0.5, 0, 0]);
+    mapNormalizedToViewport(outPx, normPts, 2, cam, 3);
+    expect(outPx[0]).toBeCloseTo(195, 3);
+    expect(outPx[1]).toBeCloseTo(422, 3);
+    expect(outPx[2]).toBeCloseTo(390, 3);
+    expect(outPx[3]).toBeCloseTo(0, 3);
+
+    const ray = unprojectViewportToRay(Vec3.create(), 195, 422, cam.intrinsics);
+    expect(ray[0]).toBeCloseTo(0, 5);
+    expect(ray[2]).toBeCloseTo(1, 5);
+
+    const estK = estimateIntrinsicsFromFov(55, 390, 844, 1280, 720);
+    expect(estK.fx).toBeCloseTo(cam.intrinsics.fx, 3);
+
+    const rCv = Mat3.fromQuat(Mat3.create(), Quat.fromAxisAngle(Quat.create(), Vec3.create(0.2, 1, -0.3), 0.7));
+    const tCv = Vec3.create(0.12, -0.08, 0.45);
+    const mBack = openCvPoseToThreeMat4(new Float32Array(16), rCv, tCv, false);
+    const mSelfie = openCvPoseToThreeMat4(new Float32Array(16), rCv, tCv, true);
+    expect(mBack[14]).toBeCloseTo(-0.45, 5);
+    expect(mSelfie[12]).toBeCloseTo(-0.12, 5);
+    // Verify upper-3x3 determinant = +1 in both unmirrored and mirrored modes
+    const det3 = (m: Float32Array) =>
+      m[0] * (m[5] * m[10] - m[6] * m[9]) -
+      m[4] * (m[1] * m[10] - m[2] * m[9]) +
+      m[8] * (m[1] * m[6] - m[2] * m[5]);
+    expect(det3(mBack)).toBeCloseTo(1, 4);
+    expect(det3(mSelfie)).toBeCloseTo(1, 4);
+  });
+
+  it('recovers < 1e-3 ring & wrist poses across left/right hands and head earrings/necklace via PnP', () => {
+    const cam = createCoverCropState();
+    updateCoverCropState(cam, 1280, 720, 390, 844, 55, false);
+    const k = cam.intrinsics;
+
+    const projectWorldToNorm = (outNorm: Float32Array, wPts: Float32Array, offset: Vec3) => {
+      for (let i = 0; i < wPts.length / 3; i++) {
+        const x = wPts[i * 3] + offset[0], y = wPts[i * 3 + 1] + offset[1], z = wPts[i * 3 + 2] + offset[2];
+        const px = k.fx * (x / z) + k.cx;
+        const py = k.fy * (y / z) + k.cy;
+        outNorm[i * 3] = (px / cam.viewportWidth) * cam.visibleW + cam.cropX;
+        outNorm[i * 3 + 1] = (py / cam.viewportHeight) * cam.visibleH + cam.cropY;
+        outNorm[i * 3 + 2] = z - offset[2];
+      }
+    };
+
+    // Synthetic Right Hand dorsal back facing camera (-Z camera dorsal)
+    const worldRight = new Float32Array(21 * 3);
+    const setW = (w: Float32Array, idx: number, x: number, y: number, z: number) => { w[idx * 3] = x; w[idx * 3 + 1] = y; w[idx * 3 + 2] = z; };
+    setW(worldRight, 0, 0.0, 0.08, 0.0);
+    setW(worldRight, 5, -0.032, -0.01, -0.004);
+    setW(worldRight, 9, -0.010, -0.014, -0.005);
+    setW(worldRight, 13, 0.014, -0.012, -0.004);
+    setW(worldRight, 14, 0.014, -0.048, -0.004);
+    setW(worldRight, 17, 0.042, -0.004, -0.002);
+
+    const handOffset = Vec3.create(0.01, 0.02, 0.42);
+    const normRight = new Float32Array(21 * 3);
+    projectWorldToNorm(normRight, worldRight, handOffset);
+
+    const ringOut = solveRingPose(normRight, worldRight, 'ring', 'right', cam, {}, createRingPoseResult());
+    expect(ringOut.valid).toBe(true);
+    const gtRingY = -0.012 + 0.32 * (-0.048 - (-0.012)) + handOffset[1];
+    expect(Vec3.distance(ringOut.position, Vec3.create(0.014 + handOffset[0], gtRingY, -0.004 + handOffset[2]))).toBeLessThan(1e-3);
+    expect(ringOut.palmNormal[2]).toBeLessThan(-0.98); // Dorsal faces camera (-Z_cv)
+    expect(ringOut.fingerRadius).toBeGreaterThan(0.007);
+    expect(ringOut.fingerRadius).toBeLessThan(0.013);
+
+    // Mirror to Left Hand (index left/right swapped horizontally) and verify dorsal normal stays -Z!
+    const worldLeft = new Float32Array(worldRight);
+    for (let i = 0; i < 21; i++) worldLeft[i * 3] = -worldLeft[i * 3];
+    const normLeft = new Float32Array(21 * 3);
+    projectWorldToNorm(normLeft, worldLeft, handOffset);
+    const leftRing = solveRingPose(normLeft, worldLeft, 'ring', 'left', cam, {}, createRingPoseResult());
+    expect(leftRing.valid).toBe(true);
+    expect(leftRing.palmNormal[2]).toBeLessThan(-0.98);
+
+    const wristOut = solveWristPose(normRight, worldRight, 'right', cam, createWristPoseResult());
+    expect(wristOut.valid).toBe(true);
+    expect(wristOut.ellipticityRatio).toBeCloseTo(0.27 / 0.39, 4);
+    expect(wristOut.forearmAxis[1]).toBeLessThan(-0.95);
+
+    // Head Jewellery 6-DoF PnP + Side-Turn Yaw Earring Hiding
+    const pnp = new PnPSolver({ maxPoints: 16, maxIterations: 8 });
+    const face468 = new Float32Array(468 * 3);
+    const yawRot = Mat3.fromQuat(Mat3.create(), Quat.fromAxisAngle(Quat.create(), Vec3.create(0, 1, 0), 0.72));
+    const headT = Vec3.create(0.02, -0.01, 0.55);
+    const tmpP = Vec3.create();
+    for (let i = 0; i < 7; i++) {
+      const mIdx = CANONICAL_FACE_ANCHOR_INDICES[i];
+      Vec3.readAt(tmpP, CANONICAL_FACE_ANCHOR_POINTS_3D, i);
+      Mat3.mulVec(tmpP, yawRot, tmpP);
+      Vec3.add(tmpP, tmpP, headT);
+      const px = k.fx * (tmpP[0] / tmpP[2]) + k.cx;
+      const py = k.fy * (tmpP[1] / tmpP[2]) + k.cy;
+      face468[mIdx * 3] = (px / cam.viewportWidth) * cam.visibleW + cam.cropX;
+      face468[mIdx * 3 + 1] = (py / cam.viewportHeight) * cam.visibleH + cam.cropY;
+    }
+    const headRes = solveHeadJewelleryPoses(face468, pnp, cam, {}, createHeadJewelleryResult());
+    expect(headRes.valid).toBe(true);
+    expect(headRes.reprojectionRmsePx).toBeLessThan(1e-2);
+    expect(Vec3.distance(headRes.headPosition, headT)).toBeLessThan(1e-3);
+    expect(Math.abs(Math.abs(headRes.yawRad) - 0.72)).toBeLessThan(5e-3);
+    // Steeper turn (> 0.44 rad): one earring stays visible while turned-away earring fades
+    expect(Math.min(headRes.leftEarring.visibility, headRes.rightEarring.visibility)).toBeLessThan(0.5);
+    expect(Math.max(headRes.leftEarring.visibility, headRes.rightEarring.visibility)).toBeCloseTo(1.0, 5);
+    expect(headRes.necklace.position[1]).toBeGreaterThan(headRes.headPosition[1] + 0.14);
   });
 });

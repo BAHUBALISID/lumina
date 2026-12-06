@@ -1,15 +1,33 @@
 import v8 from 'node:v8';
-import { SHLightingEstimator } from '../dist/lighting/index.js';
+import { SHLightingEstimator, SpecularEnvMapEstimator } from '../dist/lighting/index.js';
 import { Mat3, Vec3 } from '../dist/math/index.js';
 import { PlaneDetector } from '../dist/planes/index.js';
 import { PnPSolver } from '../dist/pnp/index.js';
-import { PoseStabilizer } from '../dist/pose/index.js';
+import { PoseStabilizer, ScalarStabilizer } from '../dist/pose/index.js';
 import { OcclusionDepthRefiner } from '../dist/occlusion/index.js';
+import {
+  createCoverCropState,
+  mapNormalizedToViewport,
+  openCvPoseToThreeMat4,
+  updateCoverCropState,
+} from '../dist/camera/index.js';
+import {
+  CANONICAL_FACE_ANCHOR_INDICES,
+  CANONICAL_FACE_ANCHOR_POINTS_3D,
+  createHeadJewelleryResult,
+  createRingPoseResult,
+  createWristPoseResult,
+  solveHeadJewelleryPoses,
+  solveRingPose,
+  solveWristPose,
+} from '../dist/anchors/index.js';
 
 const sh = new SHLightingEstimator({ width: 32, height: 32, sampleHz: 12 });
+const envMap = new SpecularEnvMapEstimator({ width: 64, height: 32, sampleHz: 12 });
 const rgba32 = new Uint8ClampedArray(32 * 32 * 4).fill(140);
 
 const ekf = new PoseStabilizer();
+const scaleFilter = new ScalarStabilizer({ initialValue: 0.009 });
 const gyro = Vec3.create(0.01, -0.02, 0.005);
 const imu = { gyro };
 
@@ -43,13 +61,49 @@ const occRefiner = new OcclusionDepthRefiner({ width: 16, height: 16, radius: 2 
 const occRgba = new Uint8ClampedArray(16 * 16 * 4).fill(120);
 const occDepth = new Float32Array(16 * 16).fill(1.2);
 const occVirt = new Float32Array(16 * 16).fill(1.5);
+const occMask = new Float32Array(16 * 16).fill(0.8);
+
+const coverCam = updateCoverCropState(createCoverCropState(), 1280, 720, 390, 844, 55, false);
+const threeMat = new Float32Array(16);
+const mapped2D = new Float32Array(21 * 2);
+const handWorld = new Float32Array(21 * 3);
+handWorld[5 * 3] = -0.03; handWorld[5 * 3 + 1] = -0.09;
+handWorld[13 * 3] = 0.014; handWorld[13 * 3 + 1] = -0.09;
+handWorld[14 * 3] = 0.014; handWorld[14 * 3 + 1] = -0.125;
+handWorld[17 * 3] = 0.04; handWorld[17 * 3 + 1] = -0.08;
+const handNorm = new Float32Array(21 * 3);
+for (let i = 0; i < 21; i++) {
+  const px = coverCam.intrinsics.fx * (handWorld[i * 3] / 0.45) + coverCam.intrinsics.cx;
+  const py = coverCam.intrinsics.fy * (handWorld[i * 3 + 1] / 0.45) + coverCam.intrinsics.cy;
+  handNorm[i * 3] = (px / coverCam.viewportWidth) * coverCam.visibleW + coverCam.cropX;
+  handNorm[i * 3 + 1] = (py / coverCam.viewportHeight) * coverCam.visibleH + coverCam.cropY;
+}
+const faceNorm = new Float32Array(468 * 3);
+for (let i = 0; i < 7; i++) {
+  const mi = CANONICAL_FACE_ANCHOR_INDICES[i];
+  const pz = CANONICAL_FACE_ANCHOR_POINTS_3D[i * 3 + 2] + 0.5;
+  const px = coverCam.intrinsics.fx * (CANONICAL_FACE_ANCHOR_POINTS_3D[i * 3] / pz) + coverCam.intrinsics.cx;
+  const py = coverCam.intrinsics.fy * (CANONICAL_FACE_ANCHOR_POINTS_3D[i * 3 + 1] / pz) + coverCam.intrinsics.cy;
+  faceNorm[mi * 3] = (px / coverCam.viewportWidth) * coverCam.visibleW + coverCam.cropX;
+  faceNorm[mi * 3 + 1] = (py / coverCam.viewportHeight) * coverCam.visibleH + coverCam.cropY;
+}
+const ringOut = createRingPoseResult();
+const wristOut = createWristPoseResult();
+const headOut = createHeadJewelleryResult();
 
 function fullArCpuFrame(i, nowMs) {
   sh.update(rgba32, nowMs, 1 / 60);
+  envMap.updateEquirectEnvRgba(rgba32, sh.dominantDirection, sh.ambientColor, sh.dominantColor, nowMs, 1 / 60);
   const pose = pnp.solve(pts3D, pts2D, intrinsics, 12, gtR, gtT);
-  ekf.step(pose.translation, pose.quaternion, 1 / 60, imu);
+  openCvPoseToThreeMat4(threeMat, pose.rotation, pose.translation, false);
+  mapNormalizedToViewport(mapped2D, handNorm, 21, coverCam, 3);
+  scaleFilter.filter(0.009, 1 / 60);
+  ekf.stepWithVisibility(true, pose.translation, pose.quaternion, 1 / 60, imu);
+  solveRingPose(handNorm, handWorld, 'ring', 'right', coverCam, undefined, ringOut);
+  solveWristPose(handNorm, handWorld, 'right', coverCam, wristOut);
   if (i % 6 === 0) {
     planeDetector.detect(planeCloud, 256, expectedUp);
+    solveHeadJewelleryPoses(faceNorm, pnp, coverCam, undefined, headOut);
   }
 }
 
@@ -104,6 +158,7 @@ const tOcc0 = performance.now();
 for (let i = 0; i < 200; i++) {
   occRefiner.refine(occRgba, occDepth);
   occRefiner.computeAlphaMask(occVirt);
+  occRefiner.refineMask(occRgba, occMask);
 }
 const occCpuMs = (performance.now() - tOcc0) / 200;
 
@@ -131,9 +186,19 @@ if (bytesPerFrame > 0.5) {
   for (let i = 0; i < 10000; i++) pnp.solve(pts3D, pts2D, intrinsics, 12, gtR, gtT);
   report('pnp', () => { for (let i = 0; i < 2000; i++) pnp.solve(pts3D, pts2D, intrinsics, 12, gtR, gtT); });
   const pr = pnp.solve(pts3D, pts2D, intrinsics, 12, gtR, gtT);
-  for (let i = 0; i < 10000; i++) ekf.step(pr.translation, pr.quaternion, 1 / 60, imu);
-  report('ekf', () => { for (let i = 0; i < 2000; i++) ekf.step(pr.translation, pr.quaternion, 1 / 60, imu); });
+  for (let i = 0; i < 10000; i++) ekf.stepWithVisibility(true, pr.translation, pr.quaternion, 1 / 60, imu);
+  report('ekf', () => { for (let i = 0; i < 2000; i++) ekf.stepWithVisibility(true, pr.translation, pr.quaternion, 1 / 60, imu); });
   for (let i = 0; i < 10000; i++) planeDetector.detect(planeCloud, 256, expectedUp);
   report('plane', () => { for (let i = 0; i < 2000; i++) planeDetector.detect(planeCloud, 256, expectedUp); });
+  for (let i = 0; i < 10000; i++) solveRingPose(handNorm, handWorld, 'ring', 'right', coverCam, undefined, ringOut);
+  report('ring', () => { for (let i = 0; i < 2000; i++) solveRingPose(handNorm, handWorld, 'ring', 'right', coverCam, undefined, ringOut); });
+  for (let i = 0; i < 10000; i++) solveWristPose(handNorm, handWorld, 'right', coverCam, wristOut);
+  report('wrist', () => { for (let i = 0; i < 2000; i++) solveWristPose(handNorm, handWorld, 'right', coverCam, wristOut); });
+  for (let i = 0; i < 10000; i++) solveHeadJewelleryPoses(faceNorm, pnp, coverCam, undefined, headOut);
+  report('head', () => { for (let i = 0; i < 2000; i++) solveHeadJewelleryPoses(faceNorm, pnp, coverCam, undefined, headOut); });
+  for (let i = 0; i < 10000; i++) scaleFilter.filter(0.009, 1 / 60);
+  report('scale', () => { for (let i = 0; i < 2000; i++) scaleFilter.filter(0.009, 1 / 60); });
+  for (let i = 0; i < 10000; i++) { clockMs += 17; envMap.updateEquirectEnvRgba(rgba32, sh.dominantDirection, sh.ambientColor, sh.dominantColor, clockMs, 1 / 60); }
+  report('env', () => { for (let i = 0; i < 2000; i++) { clockMs += 17; envMap.updateEquirectEnvRgba(rgba32, sh.dominantDirection, sh.ambientColor, sh.dominantColor, clockMs, 1 / 60); } });
   process.exit(1);
 }
