@@ -1,28 +1,32 @@
-# lumina
+# lumina-ar
 
-Ultra-lightweight, zero-dependency, zero-allocation TypeScript engine for WebAR, WebXR, and Three.js — delivering realistic lighting, pose stability, plane detection, PnP localization, and depth occlusion strictly under a **1 ms CPU frame budget**.
+Ultra-lightweight, zero-dependency, zero-allocation TypeScript engine for WebAR, WebXR, and Three.js — delivering realistic lighting, pose stability, plane detection, PnP localization, body/jewelry anchors, and depth occlusion strictly under a **1 ms CPU frame budget**.
+
+```bash
+npm install lumina-ar
+```
 
 ## Subpath Modules (Tree-Shakeable ESM & CJS)
 
 | Subpath | Module | Role |
 | --- | --- | --- |
-| `lumina/math` | Math Kernel | Zero-alloc `Vec3`, `Mat3`, `Mat4`, `Quat`, `Jacobi3x3` |
-| `lumina/lighting` | Spherical Harmonics | 32×32 LUT L2 SH probe + Equirectangular PBR envMap + GLSL irradiance & contact shadow |
-| `lumina/pose` | 6-DoF Stabilizer | SE(3) ES-EKF + 1-Euro `ScalarStabilizer` + tracking-loss coasting |
-| `lumina/planes` | Plane Solver | Early-exit adaptive RANSAC + Jacobi 3×3 eigensolver + Monotone Chain convex hull |
-| `lumina/pnp` | EPnP + LM | Compact EPnP (`N=1`) + planar DLT + Horn alignment + bounded SE(3) Levenberg-Marquardt |
-| `lumina/occlusion` | Depth & RGB Occlusion | 2-pass Joint Bilateral depth/mask refiner + anatomical body occluders + Fresnel GLSL |
-| `lumina/camera` | Camera & Coords | `object-fit: cover` normalized-to-viewport projection + mirror-safe OpenCV↔Three.js matrices |
-| `lumina/anchors` | Body & Jewellery | Hand Ring (`MCP->PIP`), Elliptical Wrist/Bangle, and 6-DoF Head/Earring/Necklace solvers |
+| `lumina-ar/math` | Math Kernel | Zero-alloc `Vec3`, `Mat3`, `Mat4`, `Quat`, `Jacobi3x3` |
+| `lumina-ar/lighting` | Spherical Harmonics | 32×32 LUT L2 SH probe + Equirectangular PBR envMap + GLSL irradiance & contact shadow |
+| `lumina-ar/pose` | 6-DoF Stabilizer | SE(3) ES-EKF + 1-Euro `ScalarStabilizer` + tracking-loss coasting |
+| `lumina-ar/planes` | Plane Solver | Early-exit adaptive RANSAC + Jacobi 3×3 eigensolver + Monotone Chain convex hull |
+| `lumina-ar/pnp` | EPnP + LM | Compact EPnP (`N=1`) + planar DLT + Horn alignment + bounded SE(3) Levenberg-Marquardt |
+| `lumina-ar/occlusion` | Depth & RGB Occlusion | 2-pass Joint Bilateral depth/mask refiner + anatomical body occluders + Fresnel GLSL |
+| `lumina-ar/camera` | Camera & Coords | `object-fit: cover` normalized-to-viewport projection + mirror-safe OpenCV↔Three.js matrices |
+| `lumina-ar/anchors` | Body & Jewellery | Hand Ring (`MCP->PIP`), Elliptical Wrist/Bangle, and 6-DoF Head/Earring/Necklace solvers |
 
 ---
 
 ## 10-Line Three.js / WebXR Snippets
 
-### Module 1: `lumina/lighting` (L2 SH + Soft Contact Shadow)
+### Module 1: `lumina-ar/lighting` (L2 SH + Soft Contact Shadow)
 ```ts
 import * as THREE from 'three';
-import { SHLightingEstimator, applySHToThreeCoefficients } from 'lumina/lighting';
+import { SHLightingEstimator, applySHToThreeCoefficients } from 'lumina-ar/lighting';
 
 const shProbe = new SHLightingEstimator({ width: 32, height: 32, sampleHz: 12 });
 const lightProbe = new THREE.LightProbe();
@@ -35,11 +39,11 @@ function updateLighting(smallRgba32x32: Uint8ClampedArray, nowMs: number, dt: nu
 }
 ```
 
-### Module 2: `lumina/pose` (6-DoF ES-EKF Pose Stabilizer)
+### Module 2: `lumina-ar/pose` (6-DoF ES-EKF Pose Stabilizer)
 ```ts
 import * as THREE from 'three';
-import { Mat4, Quat, Vec3 } from 'lumina/math';
-import { PoseStabilizer } from 'lumina/pose';
+import { Mat4, Quat, Vec3 } from 'lumina-ar/math';
+import { PoseStabilizer } from 'lumina-ar/pose';
 
 const stabilizer = new PoseStabilizer();
 const rawPos = Vec3.create(), rawQuat = Quat.create();
@@ -51,10 +55,10 @@ function stabilizeXR(xrPose: XRPose, dt: number, gyro: Vec3, anchorObj: THREE.Ob
 }
 ```
 
-### Module 3: `lumina/planes` (RANSAC + Convex Hull Table/Floor Mesh)
+### Module 3: `lumina-ar/planes` (RANSAC + Convex Hull Table/Floor Mesh)
 ```ts
 import * as THREE from 'three';
-import { PlaneDetector } from 'lumina/planes';
+import { PlaneDetector } from 'lumina-ar/planes';
 
 const detector = new PlaneDetector({ maxPoints: 2048, distanceThreshold: 0.015 });
 const planeMesh = new THREE.Mesh(new THREE.BufferGeometry());
@@ -67,10 +71,10 @@ function fitHitTestCloud(cloudXYZ: Float32Array, count: number) {
 }
 ```
 
-### Module 4: `lumina/pnp` (Image Target / Marker Localization)
+### Module 4: `lumina-ar/pnp` (Image Target / Marker Localization)
 ```ts
 import * as THREE from 'three';
-import { PnPSolver } from 'lumina/pnp';
+import { PnPSolver } from 'lumina-ar/pnp';
 
 const pnp = new PnPSolver({ maxPoints: 64, maxIterations: 8 });
 const camIntrinsics = { fx: 640, fy: 640, cx: 320, cy: 240 };
@@ -83,10 +87,10 @@ function localizeMarker(pts3D: Float32Array, pts2D: Float32Array, n: number, tar
 }
 ```
 
-### Module 5: `lumina/occlusion` (Separable Joint Bilateral Depth Occlusion)
+### Module 5: `lumina-ar/occlusion` (Separable Joint Bilateral Depth Occlusion)
 ```ts
 import * as THREE from 'three';
-import { JOINT_BILATERAL_PASS_GLSL, OCCLUSION_MASK_GLSL, OCCLUSION_VERTEX_GLSL, createSeparableOcclusionUniforms } from 'lumina/occlusion';
+import { JOINT_BILATERAL_PASS_GLSL, OCCLUSION_MASK_GLSL, OCCLUSION_VERTEX_GLSL, createSeparableOcclusionUniforms } from 'lumina-ar/occlusion';
 
 const { horizontal, vertical } = createSeparableOcclusionUniforms(640, 480);
 const passH = new THREE.RawShaderMaterial({ vertexShader: OCCLUSION_VERTEX_GLSL, fragmentShader: JOINT_BILATERAL_PASS_GLSL, uniforms: { ... } });
@@ -94,9 +98,9 @@ const passV = new THREE.RawShaderMaterial({ vertexShader: OCCLUSION_VERTEX_GLSL,
 const maskMat = new THREE.RawShaderMaterial({ vertexShader: OCCLUSION_VERTEX_GLSL, fragmentShader: OCCLUSION_MASK_GLSL, transparent: true });
 ```
 
-### Module 6: `lumina/camera` (Cover-Crop Projection + OpenCV ↔ Three.js)
+### Module 6: `lumina-ar/camera` (Cover-Crop Projection + OpenCV ↔ Three.js)
 ```ts
-import { createCoverCropState, openCvPoseToThreeMat4, updateCoverCropState } from 'lumina/camera';
+import { createCoverCropState, openCvPoseToThreeMat4, updateCoverCropState } from 'lumina-ar/camera';
 
 const camState = createCoverCropState();
 updateCoverCropState(camState, 1280, 720, 390, 844, 55, true); // mobile portrait selfie cover-crop
@@ -108,9 +112,9 @@ function syncAnchor(cvRot: Float32Array, cvTrans: Float32Array, targetObj: { mat
 }
 ```
 
-### Module 7: `lumina/anchors` (Ring, Wrist & Head Jewellery)
+### Module 7: `lumina-ar/anchors` (Ring, Wrist & Head Jewellery)
 ```ts
-import { createRingPoseResult, solveHeadJewelleryPoses, solveRingPose, solveWristPose } from 'lumina/anchors';
+import { createRingPoseResult, solveHeadJewelleryPoses, solveRingPose, solveWristPose } from 'lumina-ar/anchors';
 
 const ringOut = createRingPoseResult();
 function updateRing(lm21: Float32Array, world21: Float32Array, hand: 'left' | 'right', mesh: any) {

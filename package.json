@@ -1,5 +1,5 @@
 {
-  "name": "lumina",
+  "name": "lumina-ar",
   "version": "0.1.0",
   "description": "Ultra-lightweight, zero-dependency, zero-allocation TypeScript WebAR / WebXR / Three.js math, lighting, pose, plane, PnP, and depth occlusion engine (<1ms frame budget).",
   "type": "module",
